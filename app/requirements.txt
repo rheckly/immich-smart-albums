@@ -1,0 +1,2 @@
+# Link previews (collage image for shared links). Same version as PILLOW in preview.py.
+pillow==11.3.0

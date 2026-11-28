@@ -1,0 +1,79 @@
+# Smart Albums: Immich albums that fill themselves (people, places, periods, folders and combinations),
+# with overview pages for your recipients and an optional public gallery.
+# Quick start: copy .env.example to .env, fill in IMMICH_URL and IMMICH_API_KEY, then `docker compose up -d`.
+# First sign-in: see README.md ("First sign-in"). Everything else is optional.
+services:
+  smart-albums:
+    container_name: immich-smart-albums
+    image: ghcr.io/rheckly/immich-smart-albums:latest
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      DATA_DIR: /data                                     # albums, recipients, settings, sign-in
+      CONTAINER_NAME: immich-smart-albums                 # only for the hint on the first sign-in page
+      # --- Immich (required) ---
+      IMMICH_URL: ${IMMICH_URL:?Set IMMICH_URL in .env}
+      IMMICH_API_KEY: ${IMMICH_API_KEY:?Set IMMICH_API_KEY in .env}
+      IMMICH_PUBLIC_URL: ${IMMICH_PUBLIC_URL:-}           # Immich as your browser reaches it (links from the admin)
+      SYNC_INTERVAL_MIN: ${SYNC_INTERVAL_MIN:-30}
+      # --- Public addresses (empty = local addresses, fine for a first try) ---
+      SHARE_URL: ${SHARE_URL:-}                           # base of shared Immich links, e.g. https://links.example.com
+      OVERVIEW_URL: ${OVERVIEW_URL:-}                     # overview pages /s/<code> for recipients
+      LINK_URL: ${LINK_URL:-}                             # how your reverse proxy reaches port 8081
+      GALLERY_URL: ${GALLERY_URL:-}                       # public gallery (port 8082)
+      IMMICH_LIBRARY: ${IMMICH_LIBRARY:-}                 # external library path as Immich sees it (gallery albums)
+      # --- Sign-in and reverse proxy ---
+      LOGIN_NAME: ${LOGIN_NAME:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}               # IP(s) of your reverse proxy as the container sees it
+      # --- Optional: e-mail to recipients (empty SMTP_HOST = no e-mail) ---
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+      # --- Optional: phone notifications via ntfy ---
+      NTFY_URL: ${NTFY_URL:-}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      # --- Optional: Album Creator (immich-album-creator); empty = no button ---
+      TRIGGER_URL: ${TRIGGER_URL:-}
+      TRIGGER_API_KEY: ${TRIGGER_API_KEY:-}
+      # --- Optional: Umami statistics (your own instance); empty = count nothing ---
+      UMAMI_URL: ${UMAMI_URL:-}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_LINKS_ID: ${UMAMI_LINKS_ID:-}
+      UMAMI_PUBLIC_ID: ${UMAMI_PUBLIC_ID:-}
+      # --- Optional: family of Immich tools (shared menu and login); empty FAMILY_ID = off ---
+      FAMILY_ID: ${FAMILY_ID:-}
+      FAMILY_SECRET: ${FAMILY_SECRET:-}
+      FAMILY_COOKIE_DOMAIN: ${FAMILY_COOKIE_DOMAIN:-}
+      SHARES_API_KEY: ${SHARES_API_KEY:-}
+    volumes:
+      - ./data:/data
+      # Optional family register and shared login lockout (see README, "Family"):
+      # - ./family:/family:ro
+      # - ./family/state:/family-state
+    ports:
+      - "${SMART_PORT:-8080}:8080"                        # admin (only you; keep it off the internet)
+      - "${SMART_LINK_PORT:-8081}:8081"                   # overview pages for your recipients (public)
+      - "${SMART_GALLERY_PORT:-8082}:8082"                # public gallery (optional)
+    # Optional: if Immich runs in Docker on the same host, join its network and use
+    # IMMICH_URL=http://immich_server:2283. Uncomment both blocks and check the network name
+    # with `docker network ls`.
+    # networks:
+    #   - immich
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+# networks:
+#   immich:
+#     external: true
+#     name: immich_default

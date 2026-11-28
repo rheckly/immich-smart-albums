@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-title" content="{{TITLE}}">
+<title>{{TITLE}}</title>{{ICON}}{{OG}}
+<link rel="alternate" type="application/rss+xml" title="{{TITLE}} – neue Alben" href="/feed.xml">{{UMAMI}}
+<style>
+:root{--bg:#fff;--fg:#1f2328;--mut:#6b7280;--line:#e5e7eb;--side:#f7f7f8;--acc:#4250af;--ph:#e9eaee;--hi:#eef0fb}
+:root[data-theme=dark]{--bg:#111214;--fg:#e8e8ea;--mut:#9ca3af;--line:#2a2c31;--side:#18191c;--acc:#adbcff;--ph:#23252a;--hi:#22263a}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111214;--fg:#e8e8ea;--mut:#9ca3af;--line:#2a2c31;--side:#18191c;--acc:#adbcff;--ph:#23252a;--hi:#22263a}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex:none}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header h1 a{color:inherit;text-decoration:none}
+.btn{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
+.btn:hover{background:var(--hi)}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:none;padding:6px 12px;cursor:pointer}
+.seg button.on{background:var(--acc);color:var(--bg)}
+#menu{display:none}
+.wrap{flex:1;display:flex;min-height:0}
+aside{width:280px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+aside .tools{padding:12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+aside input,aside select{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+#list{list-style:none;margin:0;padding:6px;overflow:auto;flex:1}
+#list a{display:flex;gap:8px;align-items:baseline;padding:7px 10px;border-radius:8px;color:inherit;text-decoration:none}
+#list a:hover{background:var(--hi)}
+#list a.on{background:var(--hi);color:var(--acc);font-weight:600}
+#list .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list .c{color:var(--mut);font-size:12px}
+#list .nw,.nw{color:var(--acc);font-weight:600}
+aside .two{display:flex;gap:8px}
+aside .rss{padding:8px 16px;font-size:12px;color:var(--mut);border-top:1px solid var(--line);text-decoration:none}
+aside .rss:hover{color:var(--acc)}
+aside .ver{padding:6px 16px 10px;font-size:11px;line-height:1.5;color:var(--mut)}
+aside .cr{padding:8px 16px 0;font-size:12px;color:var(--mut);border-top:1px solid var(--line);text-decoration:none}
+aside .cr:hover{color:var(--acc)}
+aside .top{display:flex;gap:8px}
+#sideX,#scrim{display:none}
+#info.on .box{display:block;max-width:640px;max-height:calc(100vh - 32px);overflow:auto;text-align:left;gap:0;line-height:1.5;font-size:14px}
+#info h2{font-size:17px;margin:18px 0 6px}
+#info h2:first-child{margin-top:0}
+#info p{margin:0 0 10px}
+#info a{color:var(--acc)}
+#info .bt{position:sticky;bottom:-20px;background:var(--bg);padding:10px 0 0}
+.desc{margin:2px 0 8px;color:var(--mut);white-space:pre-line;max-width:75ch}
+main{flex:1;overflow:auto;padding:8px 16px 40px;min-width:0;position:relative}
+.head{display:flex;align-items:baseline;gap:12px;margin:8px 0 4px}
+.head h2{margin:0;font-size:22px}
+.mut{color:var(--mut);font-size:13px}
+h3{font-size:15px;margin:22px 0 8px;position:sticky;top:-8px;background:var(--bg);padding:6px 0;z-index:1}
+h4{font-size:13px;font-weight:600;margin:14px 0 6px}
+.row{display:flex;gap:4px;margin-bottom:4px}
+#scrub{width:56px;flex:none;position:relative;cursor:row-resize;user-select:none;touch-action:none}
+#scrub[hidden]{display:none}
+#scrub .yr{position:absolute;right:14px;transform:translateY(-50%);font-size:12px;color:var(--mut)}
+#scrub i{position:absolute;right:5px;width:4px;height:4px;border-radius:50%;background:var(--mut);opacity:.5;transform:translateY(-50%)}
+#scrub #pos{position:absolute;left:6px;right:2px;height:2px;background:var(--acc);transform:translateY(-50%)}
+#scrub #tip{position:absolute;right:100%;transform:translateY(-50%);background:var(--acc);color:var(--bg);font-size:12px;padding:3px 8px;border-radius:6px;white-space:nowrap;display:none;z-index:3;pointer-events:none}
+.ph{position:relative;background:var(--ph);cursor:pointer;overflow:hidden;flex:none;border:0;padding:0}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph .v{position:absolute;right:6px;top:6px;color:#fff;font-size:12px;text-shadow:0 0 4px #000}
+#tl.sq{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:3px;margin-top:10px}
+#tl.sq .ph{aspect-ratio:1;width:100%}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin-top:12px}
+.abar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 4px}
+.abar input,.abar select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.abar input{flex:1 1 200px;min-width:0}
+.abar .seg{margin-left:auto}
+.alist{margin-top:10px}
+.alist .ar{display:grid;grid-template-columns:56px minmax(0,1fr) 100px 60px;gap:14px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.alist a.ar:hover{background:var(--hi)}
+.alist .hd{color:var(--mut);font-size:12px;padding-top:0}
+.alist .th{width:56px;height:42px;border-radius:6px;overflow:hidden;background:var(--ph)}
+.alist .th img{width:100%;height:100%;object-fit:cover;display:block}
+.alist .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.alist .yr{color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+.alist .cn{color:var(--mut);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.tile{color:inherit;text-decoration:none}
+.tile .img{aspect-ratio:4/3;background:var(--ph);border-radius:10px;overflow:hidden;position:relative}
+.tile .new{position:absolute;left:8px;top:8px;background:var(--acc);color:var(--bg);font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px}
+#map{position:relative;height:calc(100vh - 150px);min-height:320px;overflow:hidden;border-radius:10px;background:var(--ph);margin-top:10px;touch-action:none;cursor:grab;user-select:none}
+#map .ly{position:absolute;inset:0}
+#map .t{position:absolute;width:256px;height:256px;pointer-events:none}
+#map .mk{position:absolute;transform:translate(-50%,-50%);width:52px;height:52px;padding:0;border:2px solid #fff;border-radius:8px;background:var(--ph);box-shadow:0 1px 6px rgba(0,0,0,.45);cursor:pointer}
+#map .mk img{width:100%;height:100%;object-fit:cover;display:block;border-radius:6px}
+#map .mk b{position:absolute;right:-8px;top:-8px;background:var(--acc);color:var(--bg);font-size:11px;padding:1px 6px;border-radius:9px}
+#map .zm{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:4px;z-index:2}
+#map .zm button{width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:18px;cursor:pointer}
+#map .attr{position:absolute;right:0;bottom:0;z-index:2;font-size:11px;background:rgba(255,255,255,.85);color:#333;padding:1px 6px}
+.tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
+.tile:hover img{transform:scale(1.04)}
+.tile b{display:block;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{padding:40px 0;color:var(--mut)}
+#lb{position:fixed;inset:0;background:#000;display:none;z-index:10;align-items:center;justify-content:center}
+#lb.on{display:flex}
+#lb img,#lb video{max-width:100vw;max-height:100vh;object-fit:contain}
+#lb button{position:absolute;background:rgba(0,0,0,.35);border:0;color:#fff;font-size:28px;width:48px;height:48px;border-radius:50%;cursor:pointer}
+#lb .x{top:12px;right:12px}
+#lb .q{top:12px;right:68px;font-size:15px;font-weight:600}
+#lb .p{top:12px;right:124px;font-size:18px}
+#lb.play .l,#lb.play .r,#lb.play .q{opacity:0;transition:opacity .3s}
+#lb.play:hover .l,#lb.play:hover .r,#lb.play:hover .q{opacity:1}
+#qr,#info{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:20;align-items:center;justify-content:center;padding:16px}
+#qr.on,#info.on{display:flex}
+#qr .box,#info .box{background:var(--bg);border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;display:flex;flex-direction:column;gap:12px}
+#qr img{width:240px;height:240px;margin:0 auto;image-rendering:pixelated}
+#qr a{color:var(--acc);font-size:13px;word-break:break-all}
+#qr .bt{display:flex;gap:8px;justify-content:center}
+#lb .l{left:12px;top:50%;transform:translateY(-50%)}
+#lb .r{right:12px;top:50%;transform:translateY(-50%)}
+#lb .h{top:12px;right:180px;width:auto;min-width:48px;padding:0 12px;border-radius:24px;font-size:24px;display:flex;align-items:center;gap:6px;justify-content:center}  /* links neben Diashow, mit Anzahl breiter */
+#lb .h b{font-size:15px;font-weight:600}
+#lb .h b:empty{display:none}
+#lb.play .h{opacity:0;transition:opacity .3s}
+#lb.play:hover .h{opacity:1}
+#lb .cap{position:absolute;left:16px;bottom:12px;color:#ddd;font-size:13px;text-shadow:0 0 4px #000}
+@media (max-width:760px){
+  #menu{display:block}
+  aside{position:fixed;top:0;bottom:0;left:0;z-index:5;transform:translateX(-100%);transition:transform .2s;box-shadow:0 0 30px rgba(0,0,0,.3)}
+  aside{width:min(300px,85vw)}
+  body.side aside{transform:none}
+  #sideX{display:block;flex:none}
+  body.side #scrim{display:block;position:fixed;inset:0;z-index:4;background:rgba(0,0,0,.45)}
+  main{padding:8px 8px 40px}
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  #tl.sq{grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:2px}
+  .alist .ar{grid-template-columns:44px minmax(0,1fr) auto auto;gap:10px}
+  .alist .th{width:44px;height:34px}
+  .abar .seg{margin-left:0}
+  header{gap:6px;padding:8px}
+  header .seg button{padding:6px 8px}
+  header .btn{padding:6px 8px}
+  #scrub{width:42px}
+  #scrub .yr{right:8px;font-size:11px}
+}
+@media (max-width:440px){  /* vier Ansichten im Kopf: schmaler, Hell/Dunkel folgt dort dem System */
+  header{gap:4px;padding:8px 6px}
+  header .seg button{padding:6px 6px;font-size:13px;flex:none}
+  header .btn{flex:none;padding:6px 7px}
+  header h1{flex:1 4 auto;min-width:40px;font-size:16px}
+  /* iPhone-Schrift ist breiter: Ansichten schrumpfen und scrollen seitlich, ▶ und QR bleiben immer sichtbar */
+  header .seg{min-width:0;flex:0 0.01 auto;overflow-x:auto;scrollbar-width:none}
+  header .seg::-webkit-scrollbar{display:none}
+  #theme{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <button class="btn" id="menu" aria-label="Alben">☰</button>
+  <h1><a href="/" id="home">{{TITLE}}</a></h1>
+  <div class="seg" role="group" aria-label="Ansicht">
+    <button id="vTime">Timeline</button><button id="vGrid">Raster</button><button id="vTiles">Alben</button><button id="vMap" hidden>Karte</button>
+  </div>
+  <button class="btn" id="play" aria-label="Diashow" title="Diashow">▶</button>
+  <button class="btn" id="share" aria-label="QR-Code" title="QR-Code und Link">QR</button>
+  <button class="btn" id="theme" aria-label="Hell/Dunkel">◐</button>
+</header>
+<div class="wrap">
+  <aside>
+    <div class="tools">
+      <div class="top"><input id="q" type="search" placeholder="Album suchen …" autocomplete="off"><button class="btn" id="sideX" aria-label="Schliessen" title="Schliessen">✕</button></div>
+      <select id="sort" aria-label="Sortierung">
+        <option value="name">Name A–Z</option>
+        <option value="name-desc">Name Z–A</option>
+        <option value="date-desc">Neueste Aufnahme zuerst</option>
+        <option value="date-asc">Älteste Aufnahme zuerst</option>
+        <option value="count">Meiste Fotos</option>
+      </select>
+      <div class="two">
+        <select id="year" aria-label="Jahr"><option value="">Alle Jahre</option></select>
+        <select id="type" aria-label="Fotos oder Videos"><option value="">Alle Medien</option><option value="foto">Nur Fotos</option><option value="video">Nur Videos</option></select>
+      </div>
+    </div>
+    <ul id="list"></ul>
+    <a class="cr" href="#info">© {{YEAR}}{{OWNER}} · Info &amp; Urheberrecht</a>
+    <a class="rss" href="/feed.xml" target="_blank" rel="noopener">RSS-Feed: neue Alben</a>
+    <div class="ver">Smart Albums for Immich © Happy PC – Roger Heckly<br>Version: {{VERSION}}<br>Datum: {{DATE}}</div>
+  </aside>
+  <div id="scrim"></div>
+  <main id="main"><p class="empty">Lädt …</p></main>
+  <nav id="scrub" aria-label="Zeitleiste" hidden></nav>
+</div>
+<div id="lb" role="dialog" aria-modal="true">
+  <div id="lbm"></div>
+  <button class="l" aria-label="Zurück">‹</button><button class="r" aria-label="Weiter">›</button>
+  <button class="p" aria-label="Diashow" title="Diashow (Leertaste)">▶</button>
+  <button class="q" aria-label="QR-Code" title="QR-Code und Link">QR</button>
+  <button class="x" aria-label="Schliessen">×</button>
+  <button class="h" aria-label="Herz" title="Gefällt mir (H)"><span>♡</span><b></b></button>
+  <div class="cap" id="cap"></div>
+</div>
+<div id="info" role="dialog" aria-modal="true" aria-label="Info und Urheberrecht">
+  <div class="box">{{INFO}}<div class="bt"><button class="btn" id="infoClose">Schliessen</button></div></div>
+</div>
+<div id="qr" role="dialog" aria-modal="true" aria-label="QR-Code">
+  <div class="box">
+    <b>Diese Seite teilen</b>
+    <img alt="QR-Code">
+    <a id="qrUrl"></a>
+    <div class="bt"><button class="btn" id="qrCopy">Link kopieren</button><button class="btn" id="qrClose">Schliessen</button></div>
+  </div>
+</div>
+<script src="/gallery.js"></script>
+</body>
+</html>

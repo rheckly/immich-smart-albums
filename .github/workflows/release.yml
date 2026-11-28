@@ -1,0 +1,106 @@
+name: Release
+
+# A release is a tag vX.Y.Z on main:
+#   1. Tests; the version in the tag must match the top heading of app/CHANGELOG.md (the app reads it from there)
+#   2. Image ghcr.io/rheckly/immich-smart-albums with the tags X.Y.Z and latest
+#   3. GitHub release with this version's CHANGELOG section
+# Started by hand: tests and an image tagged dev only.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r app/requirements.txt
+      - run: python tests/test_app.py
+      - run: python tests/test_en_texts.py
+      - run: python -m unittest discover -s tests -p "test_family_*.py"
+      - name: Version
+        if: github.ref_type == 'tag'
+        run: |
+          top=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' app/CHANGELOG.md | head -1)
+          [ "v$top" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match CHANGELOG top $top"; exit 1; }
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tags
+        id: tags
+        run: |
+          img=ghcr.io/${GITHUB_REPOSITORY,,}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "tags=$img:${GITHUB_REF_NAME#v},$img:latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$img:dev" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          tags: ${{ steps.tags.outputs.tags }}
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          v=${TAG#v}
+          {
+            echo "Image: \`ghcr.io/${GITHUB_REPOSITORY,,}:$v\`"
+            echo
+            awk -v v="$v" '/^## /{p = ($2 == v); next} p' app/CHANGELOG.md
+          } > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "Smart Albums $v" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" --title "Smart Albums $v" --notes-file notes.md --latest --verify-tag
+          fi

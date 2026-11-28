@@ -1,0 +1,240 @@
+# Smart Albums for Immich
+
+Albums in [Immich](https://immich.app) that fill themselves. You decide what belongs in an album
+(a person, a place, a date range, a folder, or a combination such as "Anna **and** Ben, 2024"),
+and Smart Albums keeps it up to date: new photos are added at every sync, and the people you share
+with see them through their link.
+
+<!-- Screenshot: start page and smart album list (from the demo instance) -->
+
+| Feature | In short |
+|---|---|
+| Smart albums | Person, place, period, folder or combination; AND, OR and "not"; exact or "add only" |
+| Recipients | Share albums with people, with link, password and expiry date; each recipient gets one overview page with all their albums |
+| Public gallery | Optional: chosen albums on a public page, by folder, as a timeline or as tiles |
+| Folder structure | Browse an external library as a folder tree and create albums from folders |
+| Tags and smart tags | Manage Immich tags as a tree; tag photos automatically by rules |
+| Shared links | All shared links from Immich in one list: validity, password, deactivate, views |
+| More | Link previews, e-mail to recipients, ntfy notifications, jobs, log, statistics |
+
+Full guide: **[Smart Albums help](https://help.immich.happy-pc.ch/en/smart-albums/overview)**
+
+Smart Albums only talks to Immich through its API with your API key. It never touches your original files.
+
+## Quick start
+
+You need Docker Compose, a running Immich (with face recognition for person albums) and an
+authenticator app on your phone for signing in.
+
+### 1. API key
+
+In Immich, go to **Account Settings › API Keys › New API Key**. The key acts for the user who owns it:
+the albums belong to this user, and Smart Albums finds this user's photos and those of their partners.
+Give it these permissions:
+
+| Area | Permissions |
+|---|---|
+| People | `person.read` |
+| Users | `user.read` |
+| Search photos | `asset.read` |
+| Albums | `album.create`, `album.read`, `album.update`, `album.delete` |
+| Photos in albums | `albumAsset.create`, `albumAsset.delete` |
+| Album users | `albumUser.create`, `albumUser.update`, `albumUser.delete` |
+| Shared links | `sharedLink.read`, `sharedLink.create`, `sharedLink.update`, `sharedLink.delete` |
+| Read tags | `tag.read` |
+| Write tags, smart tags | `tag.create`, `tag.update`, `tag.delete`, `tag.asset` |
+| Folder structure, type "Folder" | `folder.read`, `library.read` |
+
+- Without `album.delete`, everything works except deleting the Immich album together with a smart album.
+- Without the tag permissions the "Tags" tile is missing; with only `tag.read` you can view tags but not set them.
+- If you replace the key later, the new one must belong to the same user. Otherwise the existing albums count as deleted.
+- A missing permission shows up as HTTP 403 in the app.
+
+### 2. Get the files
+
+```bash
+mkdir smart-albums && cd smart-albums
+curl -LO https://raw.githubusercontent.com/rheckly/immich-smart-albums/main/compose.yaml
+curl -L -o .env https://raw.githubusercontent.com/rheckly/immich-smart-albums/main/.env.example
+```
+
+### 3. Fill in `.env`
+
+Only two values are required:
+
+```ini
+IMMICH_URL=http://192.0.2.10:2283     # Immich as the container reaches it (not localhost)
+IMMICH_API_KEY=...                    # the key from step 1
+```
+
+If Immich runs in Docker on the same host, you can instead join its network: uncomment the two
+`networks` blocks in `compose.yaml` and use `IMMICH_URL=http://immich_server:2283`.
+
+Keep the key in `.env` or your password manager, never in the compose file or a chat.
+
+### 4. Start
+
+```bash
+docker compose up -d
+```
+
+Open the admin at `http://<host>:8080`.
+
+### 5. First sign-in
+
+The first time, every page leads to **Set up sign-in**.
+
+1. Get the setup code from the container log (the log line is in German):
+
+   ```bash
+   docker logs immich-smart-albums 2>&1 | grep Einrichtungscode
+   ```
+
+   The code changes with every restart; the last line counts.
+2. Choose a user name and a password with at least 10 characters.
+3. Scan the QR code with your authenticator app (TOTP, e.g. 1Password, Google or Microsoft Authenticator)
+   and enter the 6-digit code. The app is required, also on your local network.
+
+**Lost your phone or password?** Stop the container, delete `data/auth.json`, start it again and set up
+sign-in anew with the new code from the log. `auth.json` holds the TOTP secret: keep `data/` private,
+and in your backup.
+
+Then create your first smart album: **New smart album** › name › selection › **Save**.
+More in [First steps](https://help.immich.happy-pc.ch/en/smart-albums/first-steps).
+
+## Ports and reverse proxy
+
+One container runs three separate web servers:
+
+| Port | What | Who opens it | Sign-in |
+|---|---|---|---|
+| 8080 | Admin | only you | password + authenticator code |
+| 8081 | Recipients' overview pages (`/s/<code>`) | your recipients | none; only valid codes, lockout after failed tries |
+| 8082 | Public gallery (optional) | everyone | none |
+
+The public servers know none of the admin functions. Don't put port 8080 on the internet,
+or only behind a reverse proxy with HTTPS and an access list.
+
+To share with people outside your network, give ports 8081 and 8082 a public address with HTTPS,
+for example:
+
+| Host | Forward to |
+|---|---|
+| `links.example.com` | `http://<host>:8081` |
+| `gallery.example.com` | `http://<host>:8082` |
+
+Then set in `.env`:
+
+```ini
+OVERVIEW_URL=https://links.example.com
+GALLERY_URL=https://gallery.example.com
+IMMICH_PUBLIC_URL=https://photos.example.com   # Immich itself; shared album links point there
+TRUSTED_PROXIES=172.18.0.1                     # your proxy's IP as the container sees it
+```
+
+`TRUSTED_PROXIES` lets the sign-in and code lockout see the real visitor's address from
+`X-Real-IP` / `X-Forwarded-For`. Without it, all visitors look like the proxy.
+
+## Photos in an external library
+
+Smart Albums works with uploaded photos and with
+[external libraries](https://immich.app/docs/features/libraries). Folder albums, the folder structure and the
+gallery's albums need an external library. See
+[Photos and folders](https://help.immich.happy-pc.ch/en/smart-albums/photos-and-folders).
+
+**Tags on an external library:** Immich writes tags as an XMP sidecar (`photo.jpg.xmp`) next to the photo.
+For that, Immich's own mount of the library must be writable (`:rw` instead of `:ro`), with permission to write
+and delete files in it (Immich replaces an existing `.xmp` through a temporary file). Otherwise the tag is gone
+again at the next library scan. Immich does not change the original photos; still keep a backup.
+
+## Optional features
+
+Everything below is off until you set it. Empty means off.
+
+| Feature | Set in `.env` | Notes |
+|---|---|---|
+| E-mail to recipients | `SMTP_HOST`, `SMTP_FROM`, optional `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_REPLY_TO` | Settings › E-mail says what is missing. The password is never shown or logged. |
+| Phone notifications | `NTFY_URL` (full topic URL), `NTFY_TOKEN` | via [ntfy](https://ntfy.sh): a message when a job fails; can also be set under Jobs |
+| Statistics | `UMAMI_URL`, `UMAMI_WEBSITE_ID` (admin), `UMAMI_LINKS_ID` (overview pages), `UMAMI_PUBLIC_ID` (gallery) | your own [Umami](https://umami.is) instance; overview pages report `/s/` only, never the code |
+| Album Creator | `TRIGGER_URL`, `TRIGGER_API_KEY` | run a folder album creator from the admin and set its schedule, see [below](#album-creator-trigger) |
+| Family of Immich tools | `FAMILY_ID`, `FAMILY_SECRET`, `FAMILY_COOKIE_DOMAIN`, `SHARES_API_KEY`, mounts `/family` and `/family-state` | one menu and one login across several Immich tools on subdomains of the same domain |
+
+### Album Creator trigger
+
+Tools such as [immich-folder-album-creator](https://github.com/Salvoxia/immich-folder-album-creator) turn
+the folders of an external library into Immich albums. They run as their own container on a schedule and
+have no web interface. Smart Albums can start such a tool and change its schedule from the admin,
+so new folders become albums right after an import, without a shell.
+
+For that, the tool needs a small HTTP trigger in front of it. Smart Albums sends JSON with the header
+`X-API-Key: <TRIGGER_API_KEY>`. `mode` is `albums` (create albums only) or `full` (library scan, then albums):
+
+| Call | Does |
+|---|---|
+| `POST /run?mode=<mode>` | start one run now |
+| `GET /status` | `running`, `mode`, `phase`, `started`, `finished`, `result`, `schedule`, `log` (list of lines) |
+| `POST /schedule` | body `{"minutes": 0-10080, "mode": "<mode>"}`; 0 = off. The trigger stores the schedule itself |
+
+The trigger itself is not part of this project. Without `TRIGGER_URL` and `TRIGGER_API_KEY` this part of the admin is hidden.
+
+Feature switches (default on): `SOURCES_ENABLED`, `TAGS_ENABLED`, `SMART_TAGS_ENABLED`. Set one to `off` to hide it.
+
+## All settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `IMMICH_URL` | – (required) | Immich as the container reaches it |
+| `IMMICH_API_KEY` | – (required) | API key, see [API key](#1-api-key) |
+| `IMMICH_PUBLIC_URL` | `IMMICH_URL` | Immich as browsers reach it; links from the admin and shared album links |
+| `SHARE_URL` | `IMMICH_PUBLIC_URL` | base of shared Immich links, if they run under a different host |
+| `OVERVIEW_URL` | `SHARE_URL` | public address of the overview pages |
+| `LINK_URL` | `http://localhost:8081` | how your reverse proxy reaches port 8081 |
+| `GALLERY_URL` | `http://localhost:8082` | public address of the gallery |
+| `IMMICH_LIBRARY` | empty | path of the external library as Immich sees it; top folders below it are the gallery's albums. Only needed without `library.read` |
+| `SOURCE_PATHS` | empty | replacement if the key may not read libraries: `Name=/path,/path2;Name2=/path3` |
+| `SYNC_INTERVAL_MIN` | `30` | minutes between automatic syncs (change it later under Jobs) |
+| `TZ` | `UTC` | time zone, e.g. `Europe/Zurich` |
+| `LOGIN_NAME` | empty | display name in the profile menu; empty = user name |
+| `SESSION_HOURS` | `12` | sign in again after this many hours |
+| `TRUSTED_PROXIES` | empty | reverse proxy IPs whose `X-Real-IP` / `X-Forwarded-For` count, comma-separated |
+| `AUTH_SETUP_CODE` | random | fixed setup code instead of the one in the log (for automated setups only) |
+| `CONTAINER_NAME` | `immich-smart-albums` | name shown in the hint on the setup page |
+| `LINK_FAIL_LIMIT` / `LINK_FAIL_WINDOW` / `LINK_BLOCK_MIN` | `10` / `600` / `60` | lockout after invalid overview codes: tries, window in seconds, minutes blocked |
+| `SMART_PORT` / `SMART_LINK_PORT` / `SMART_GALLERY_PORT` | `8080` / `8081` / `8082` | ports on the host (compose only) |
+| `DATA_DIR` | `/data` | data folder in the container |
+
+Optional features: see the [table above](#optional-features).
+
+## Update
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Your albums, recipients and settings stay in `./data`. What changed: [CHANGELOG](app/CHANGELOG.md)
+or **About** in the app's menu.
+
+## Development
+
+No dependencies besides Python 3.12 (Pillow for link previews is optional). The tests run the app against
+`tests/mock_immich.py`, a stand-in that behaves like Immich's server for search, album users and links:
+
+```bash
+python tests/test_app.py
+python tests/test_en_texts.py
+python -m unittest discover -s tests -p "test_family_*.py"
+```
+
+Run the app locally against the mock:
+
+```bash
+python tests/mock_immich.py 2283 &
+IMMICH_URL=http://127.0.0.1:2283 IMMICH_API_KEY=test DATA_DIR=./data AUTH_SETUP_CODE=dev python app/app.py
+```
+
+Releases: a tag `vX.Y.Z` matching the top heading of `app/CHANGELOG.md` builds the image
+`ghcr.io/rheckly/immich-smart-albums` and the GitHub release.
+
+## License
+
+[AGPL-3.0](LICENSE). Not affiliated with the Immich project.

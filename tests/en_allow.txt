@@ -1,0 +1,101 @@
+# Bekannte Bruchstücke ohne eigenen EN-Eintrag (Teile ganzer Schlüssel, Namen, Beispiele).
+# Neu schreiben: python tests/test_en_texts.py --update (erst prüfen, dass nichts Echtes dabei ist)
+(nur andere Marken, Zählbild fehlt)
+, 1 ohne E-Mail übersprungen
+, noch keine E-Mail
+, ohne Tag
+, {0} ohne E-Mail übersprungen
+1 Album ist
+1 Foto bekommt
+1 Mail
+: zuerst einen Eintrag wählen
+:scope > .boxHead > .paneBtn, :scope > .clBoxHead > .paneBtn
+:scope > .doneRow
+Alben sind
+Album ·
+Einträge
+Empfänger deaktivieren
+Empfänger deaktivieren?
+Empfänger endgültig löschen?
+Face timelapses from your Immich library
+Fotos bekommen
+Fotos mit
+Geht an
+Gelöscht werden die Tags in Immich
+Gelöscht wird der Tag in Immich
+Gezählt von
+Immich Smart Albums
+Job
+Jobs
+Kann man hier nicht löschen{0}
+Klick öffnet das Foto in Immich
+Löscht das neue Album wieder (die Fotos bleiben).
+MIT-CMU
+Neues Smart-Album für
+Next page
+Nimmt die eben ergänzten Fotos wieder heraus.
+OK
+Original
+Person -
+Photo collages from your Immich library
+Photo mosaics from your Immich library
+Photo puzzles from your Immich library
+Pillow
+Previous page
+Seite
+Share your Moments
+Share your moments
+Short films from your Immich library
+Smart Albums
+Smart ·
+Start
+Tage
+Tags gelöscht.
+Tags löschen
+Teilen mit
+Version
+abKv kvW
+abKv kvW lkSet
+alle in Ordnung
+ausgewählt
+boxSum muted
+btnRow bladeActs
+btnRow doneRow
+eigene Farbe
+frühere Aufrufe sind
+früherer Aufruf ist
+https://ntfy.example.ch/smart-albums
+https://…
+immichDot dot-
+keine Mail
+lkDel('{0}'))">Link löschen
+lkRevoke('{0}'))">Link löschen
+ltab stDays
+läuft
+läuft heute ab
+mit «
+mkSaved err
+muted kvHint
+muted saInfo
+name@example.ch
+noch 1 Tag
+paneSection views
+rcLink(''))">Verknüpfung lösen
+rcLink('{1}'))">Verknüpfen
+rcSaSet(''))">Verknüpfung lösen
+retagOpen(FI.B,FI.level+1,[FI.id],FI.tags,()=>fotoInfo(FI.B,FI.level,FI.id)))">Tag ändern …
+row muted saInfo
+stgOpen(null,{tagId:'{0}',name:'{1}'}))">+ Smart-Tag für diesen Tag
+tgDelDo({0}))">Endgültig löschen
+tgSetColor({0}))">Übernehmen
+tiles stTiles
+von «
+wird entfernt
+wird gesetzt
+{0} ausgewählt${v?
+{0} gewählt · {1} Treffer{2}
+{0} geöffnet
+«ab» oder
+überfällig
+– links nach Ordner gruppiert (oberster Ordner = Album), als Timeline oder als Kacheln. Für jedes gewählte Album legt die App einen Immich-Link an (), über den die Besucher die Bilder sehen; abgewählte Alben verlieren ihn wieder. Abgleich im Takt unter Jobs und beim Speichern. Fotos mit dem Tag erscheinen nie; aus eigenen Alben (z. B. „Public“) nimmt die App sie heraus, in Ordner-Alben werden sie nur ausgeblendet. Die Beschreibung eines Immich-Albums erscheint beim gleichnamigen Ordner; Orte auf der Karte nur aus Alben mit Häkchen „Orte auf Karte“ (auf ca. 1 km gerundet).
+– noch kein Abgleich
