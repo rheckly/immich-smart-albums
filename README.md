@@ -21,6 +21,12 @@ Full guide: **[Smart Albums help](https://help.immich.happy-pc.ch/en/smart-album
 
 Smart Albums only talks to Immich through its API with your API key. It never touches your original files.
 
+## Disclaimer
+
+Smart Albums is provided by its author as is, without any warranty. If you use it, you take full
+responsibility for it. Make a full backup of your photos before installing Smart Albums and before you
+make an external library writable.
+
 ## Quick start
 
 You need Docker Compose, a running Immich (with face recognition for person albums) and an
@@ -145,7 +151,10 @@ gallery's albums need an external library. See
 **Tags on an external library:** Immich writes tags as an XMP sidecar (`photo.jpg.xmp`) next to the photo.
 For that, Immich's own mount of the library must be writable (`:rw` instead of `:ro`), with permission to write
 and delete files in it (Immich replaces an existing `.xmp` through a temporary file). Otherwise the tag is gone
-again at the next library scan. Immich does not change the original photos; still keep a backup.
+again at the next library scan. Immich does not change the original photos.
+
+> **Back up first:** make a full backup of your photos before you switch the mount to `:rw`, and keep it
+> up to date.
 
 ## Optional features
 
