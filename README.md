@@ -5,7 +5,10 @@ Albums in [Immich](https://immich.app) that fill themselves. You decide what bel
 and Smart Albums keeps it up to date: new photos are added at every sync, and the people you share
 with see them through their link.
 
-<!-- Screenshot: start page and smart album list (from the demo instance) -->
+<p>
+  <img src="https://help.immich.happy-pc.ch/static/img/smart-albums/start-en.png" alt="Smart Albums start page" width="49%">
+  <img src="https://help.immich.happy-pc.ch/static/img/smart-albums/alben-en.png" alt="List of smart albums" width="49%">
+</p>
 
 | Feature | In short |
 |---|---|
@@ -26,6 +29,12 @@ Smart Albums only talks to Immich through its API with your API key. It never to
 Smart Albums is provided by its author as is, without any warranty. If you use it, you take full
 responsibility for it. Make a full backup of your photos before installing Smart Albums and before you
 make an external library writable.
+
+## How it was built
+
+Smart Albums is vibe coded. The idea, the concept, the navigation and the design are mine (Roger).
+I had Claude (an AI by Anthropic) carry it out and write the code, following my direction. I tested and reviewed
+each version myself.
 
 ## Quick start
 
