@@ -24,6 +24,7 @@ import os
 import posixpath
 import re
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -32,17 +33,26 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # eigene Module daneben, auch mit python -I
 import auth  # noqa: E402
+import board as boardmod  # noqa: E402
+import contacthub  # noqa: E402
+import contacts as contactsmod  # noqa: E402
 import family  # noqa: E402
 import gallery  # noqa: E402
 import immich  # noqa: E402
+import hub as hubmod  # noqa: E402
 import jobs as jobmod  # noqa: E402
 import mailer  # noqa: E402
+import monitor as monmod  # noqa: E402
 import preview as previews  # noqa: E402
+import store as storemod  # noqa: E402
+import upload as upmod  # noqa: E402
+import zipdl  # noqa: E402
 
 sys.stdout.reconfigure(errors="replace")  # Umlaute/Pfeile im Log dürfen nie eine Aktion abbrechen
 
@@ -182,6 +192,8 @@ def protocol_csv(who="", q=""):
 GALLERY_PORT = int(os.environ.get("GALLERY_PORT", "8082"))  # öffentlich über NPM: nur die Galerie
 GALLERY_URL = (os.environ.get("GALLERY_URL") or f"http://localhost:{GALLERY_PORT}").rstrip("/")  # so sehen Besucher sie
 EVENTS_ADMIN_URL = os.environ.get("EVENTS_ADMIN_URL", "").strip()  # eigene Events-Verwaltung (Repo immich_events); leer = keine Box «Events»
+# Events nur als Protokoll-Quelle (Entscheid 163, Schritt 1): Docker-intern, mit SMART_HUB_API_KEY; nur lesen, keine Jobs, kein Steuern
+EVENTS_INTERNAL_URL = (os.environ.get("EVENTS_INTERNAL_URL") or ("http://immich_events:8080" if EVENTS_ADMIN_URL else "")).strip().rstrip("/")
 # Statistik in Umami: je Seite eine Website-ID, leer = kein Tracking. Einheitliche Namen in allen Marken (16.11.2026):
 # UMAMI_WEBSITE_ID (Verwaltung), UMAMI_LINKS_ID (Freigabeseiten), UMAMI_PUBLIC_ID (Galerie public.immich, nur Smart). Übergang 1.0.68: die alten
 # Namen UMAMI_ID_ADMIN/_LINKS/_GALLERY gelten noch, wenn der neue fehlt; fallen in der nächsten Version weg.
@@ -197,20 +209,53 @@ UMAMI_LINKS = env_new_old("UMAMI_LINKS_ID", "UMAMI_ID_LINKS")
 UMAMI_GALLERY = env_new_old("UMAMI_PUBLIC_ID", "UMAMI_ID_GALLERY")
 if not UMAMI_URL:
     UMAMI_ADMIN = UMAMI_LINKS = UMAMI_GALLERY = ""
-UMAMI_TAG_LINKS = "smart-album"  # Tag der Freigabeseiten = App-Host der Marke (smart-album, mosaic, collage, reel, face-timelapse, puzzle)
+UMAMI_BRAND = "smart-album"  # Tag aller Seiten der Marke (Verwaltung, Übersichten, Hinweisseiten, Galerie)
+# data-domains von hp.js: nur auf diesen Hosts melden (Komma-Liste, leer = überall). Nur Hostnamen, nichts anderes
+UMAMI_DOMAINS = re.sub(r"[^A-Za-z0-9.,:-]", "", os.environ.get("UMAMI_DOMAINS", ""))
+# Gemeinsamer Baustein aller Marken (hp-umami.js, byte-gleich): einziges Tor nach Umami. Auf den Seiten mit Hash-CSP
+# (Übersicht, Hinweisseite) inline, damit kein Pfad auf dem gemeinsamen Links-Host belegt wird
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hp-umami.js"), encoding="utf-8") as _f:
+    HP_UMAMI_JS = _f.read().replace("</", "<\\/")  # inline: «</script>» im Kommentar des Bausteins würde das Skript beenden
+HP_HINT_JS = "hp.track('Hinweis',{grund:document.documentElement.dataset.g})"  # Grund aus data-g an <html>
 
 
-def umami_tag(site, **opts):
-    """<script> von Umami für eine Website-ID; opts als data-Attribute (exclude_search -> data-exclude-search)."""
+def csp_hash(js):
+    return f"'sha256-{base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()}'"
+
+
+def share_track_js():
+    """Umami für die Immich-Seiten /s/<Slug> und /share/<Key> (über /og/g/…js, das NPM einfügt): Baustein mit Marke und /link/,
+    dann hp.js. Solange NPM noch seinen alten Tracker (data-before-send="hpLink") einsetzt, bleibt es still, sonst zählt alles doppelt."""
+    if not UMAMI_LINKS:
+        return ""
+    attrs = {"src": UMAMI_URL + "/hp.js", "data-website-id": UMAMI_LINKS, "data-tag": UMAMI_BRAND, "data-before-send": "hpSend",
+             "data-exclude-search": "true", "data-exclude-hash": "true"}
+    if UMAMI_DOMAINS:
+        attrs["data-domains"] = UMAMI_DOMAINS
+    return (HP_UMAMI_JS + "\n(function(){var d=document;function go(){if(window.hpSend||d.querySelector('script[data-before-send=\"hpLink\"]'))return;"
+            f"var hp=window.hpUmami.create({{brand:{json.dumps(UMAMI_BRAND)},path:'/link/'}});window.hp=hp;window.hpSend=hp.send;"
+            f"var s=d.createElement('script'),a={json.dumps(attrs)};s.defer=true;for(var k in a)s.setAttribute(k,a[k]);d.head.appendChild(s)}}"
+            "if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',go);else go()})();")
+
+
+SHARE_TRACK_JS = share_track_js()
+
+
+def umami_tags(site, path, inline=False):
+    """Baustein hp-umami.js mit festem Pfad (/app/, /link/, /link/hinweis, /link/zip, /link/upload, /galerie/…) und danach hp.js von Umami.
+    inline: Baustein im Dokument (Hash in der CSP) statt /hp-umami.js. Leer ohne Website-ID."""
     if not site:
         return ""
-    extra = "".join(f' data-{k.replace("_", "-")}="{html.escape(v)}"' for k, v in opts.items())
-    return f'<script defer src="{html.escape(UMAMI_URL)}/script.js" data-website-id="{html.escape(site)}"{extra}></script>'
+    attrs = f'data-brand="{UMAMI_BRAND}" data-path="{html.escape(path)}"'
+    module = f"<script {attrs}>{HP_UMAMI_JS}</script>" if inline else f'<script src="/hp-umami.js" {attrs}></script>'
+    domains = f' data-domains="{html.escape(UMAMI_DOMAINS)}"' if UMAMI_DOMAINS else ""
+    return (module + f'<script defer src="{html.escape(UMAMI_URL)}/hp.js" data-website-id="{html.escape(site)}" data-tag="{UMAMI_BRAND}"'
+            f' data-before-send="hpSend" data-exclude-search="true" data-exclude-hash="true"{domains}></script>')
 
 
 def read_changelog():
-    """CHANGELOG.md: „## <Version> – <Datum>“, darunter „- Punkt“ (Folgezeilen eingerückt). Neueste zuerst.
-    Punkt mit Typ (1.0.104, Entscheid 43): „- `FIX` Text“ -> {"type": "FIX", "text": "Text"}; ohne Präfix type="" (kein Abzeichen)."""
+    """CHANGELOG.md: «## <Version> – <Datum>», darunter «- Punkt» (Folgezeilen eingerückt). Neueste zuerst.
+    Punkt mit Typ (1.0.104, Entscheid 43): «- `FIX` Text» -> {"type": "FIX", "text": "Text"}; ohne Präfix type="" (kein Abzeichen)."""
     out = []
     try:
         with open(os.path.join(HERE, "CHANGELOG.md"), encoding="utf-8") as f:
@@ -265,7 +310,44 @@ class AlbumMissing(SyncStop):
     pass
 
 
-api = immich.make_api(IMMICH_URL, API_KEY)
+_immich_api = immich.make_api(IMMICH_URL, API_KEY)
+STORE = storemod.Store(os.path.join(DATA_DIR, "store"))  # Marken-Speicher: gesammelter Stand aller Quellen
+_LINK_PATH_RE = re.compile(r"^/shared-links/([0-9a-fA-F-]{36})$")
+_ALBUM_PATH_RE = re.compile(r"^/albums/([0-9a-fA-F-]{36})$")
+_link_dirty = {"ids": set(), "full": False}  # Immich-Links, die seit dem letzten Stand geändert wurden
+_link_dirty_lock = threading.Lock()
+
+
+def api(method, path, body=None, raw=False, key=None):
+    """Immich-Aufruf; Änderungen an Links (und gelöschte/umbenannte Alben) merkt sich der Speicher, damit Geteilte Links
+    sie beim nächsten Lesen ohne ganze Sammlung nachführt."""
+    r = _immich_api(method, path, body, raw, key)
+    if not key and not raw:
+        try:
+            link_track(method, path, r)
+        except Exception as e:  # noqa: BLE001  nie eine Aktion wegen des Speichers abbrechen
+            log(f"Speicher: {method} {path}: {e}")
+    return r
+
+
+def link_track(method, path, r):
+    base = path.split("?")[0]
+    if method == "GET" and base == "/shared-links" and isinstance(r, list) and STORE.get("immich"):
+        immich_store_links(r)
+        return
+    m = _LINK_PATH_RE.match(base)
+    if method == "POST" and base == "/shared-links" and isinstance(r, dict) and r.get("id"):
+        lid = r["id"]
+    elif m and method in ("PATCH", "DELETE"):
+        lid = m.group(1)
+    elif _ALBUM_PATH_RE.match(base) and method in ("PATCH", "DELETE"):
+        with _link_dirty_lock:
+            _link_dirty["full"] = True
+        return
+    else:
+        return
+    with _link_dirty_lock:
+        _link_dirty["ids"].add(lid)
 
 
 def fetch_people(with_hidden):
@@ -327,14 +409,20 @@ def search_ids(flt):
 #           oder {"period": {"years"?: [2012], "months"?: [5]}} (1.0.127, Album aus einer Suche): Monate ohne Jahr = jedes Jahr
 #           oder {"source": id} | {"tag": id} | {"album": id} (Version C, docs/konzept-tag-manager-quellen.md C1/C1a, nur «Kombination»)
 #           oder {"folder": {"path": "/photos/2024", "sub": true}} (1.0.147, Typ «Ordner», docs/konzept-smart-album-typen.md §8)
+#           oder Merkmale (1.0.157, nur «Kombination»): {"camera": {"make"?, "model"?, "lens"?}} | {"rating": 1..5} (ab n Sternen)
+#           | {"favorite": true} | {"kind": "image"|"video"|"live"} (Live Photo = Foto mit Videoteil)
+#           oder {"pgroup": "pg_…"} (1.0.159): eine gespeicherte Personen-Gruppe, beim Rechnen durch ihre Formel ersetzt
 # Alte Alben (people/logic/exclude) sind eine Gruppe; einfache Personen-Formeln werden weiter so gespeichert.
 RULE_DEPTH = 3
 PLACE_FIELDS = ("country", "state", "city")
-LEAF_KINDS = ("person", "place", "period", "folder", "source", "tag", "album")
-TYPE_KINDS = {"person": {"person"}, "place": {"place"}, "period": {"period"}, "folder": {"folder"}, "combo": set(LEAF_KINDS)}
+LEAF_KINDS = ("person", "place", "period", "folder", "source", "tag", "album", "camera", "rating", "favorite", "kind", "pgroup")
+CAMERA_FIELDS = {"make": "make", "model": "model", "lens": "lensModel"}  # Baustein -> Immich-Filter
+KIND_FILTER = {"image": ("type", "IMAGE"), "video": ("type", "VIDEO"), "live": ("isMotion", True)}
+TYPE_KINDS = {"person": {"person", "pgroup"}, "place": {"place"}, "period": {"period"}, "folder": {"folder"}, "combo": set(LEAF_KINDS)}
 TYPE_LABEL = {"person": "Person", "object": "Objekt", "place": "Ort", "period": "Zeitraum", "folder": "Ordner",
               "combo": "Kombination"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PGROUP_ID_RE = re.compile(r"^pg_[A-Za-z0-9-]{1,40}$")
 
 
 def base_filter(archived=True):
@@ -418,8 +506,32 @@ def clean_node(n, depth=1):
         return {"source": v}
     if kind in ("tag", "album"):
         return {kind: check_id(n[kind])}
+    if kind == "pgroup":
+        v = n["pgroup"]
+        if not isinstance(v, str) or not PGROUP_ID_RE.match(v):
+            raise ValueError("Personen-Gruppe ungültig")
+        return {"pgroup": v}
     if kind == "folder":
         return {"folder": clean_folder(n["folder"])}
+    if kind == "camera":
+        c = n["camera"] if isinstance(n["camera"], dict) else {}
+        out = {f: c[f].strip()[:200] for f in CAMERA_FIELDS if isinstance(c.get(f), str) and c[f].strip()}
+        if not out:
+            raise ValueError("Kamera: Hersteller, Modell oder Objektiv wählen")
+        return {"camera": out}
+    if kind == "rating":
+        v = n["rating"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 5:
+            raise ValueError("Bewertung: 1 bis 5 Sterne")
+        return {"rating": v}
+    if kind == "favorite":
+        if n["favorite"] is not True:
+            raise ValueError("Favorit ungültig")
+        return {"favorite": True}
+    if kind == "kind":
+        if n["kind"] not in KIND_FILTER:
+            raise ValueError("Medienart: Fotos, Videos oder Live Photos")
+        return {"kind": n["kind"]}
     raise ValueError("Unbekannter Baustein in der Selektion")
 
 
@@ -469,8 +581,8 @@ def folder_missing(tree):
 
 
 def rule_refs(tree):
-    """Verwendete Quellen, Tags und Alben eines Baums: {"source": {...}, "tag": {...}, "album": {...}}."""
-    out = {"source": set(), "tag": set(), "album": set()}
+    """Verwendete Quellen, Tags, Alben und Personen-Gruppen eines Baums: {"source": {...}, "tag": {...}, ...}."""
+    out = {"source": set(), "tag": set(), "album": set(), "pgroup": set()}
     for n, _ in rule_leaves(tree):
         k = leaf_kind(n)
         if k in out:
@@ -494,7 +606,52 @@ def rule_missing(tree, tags=None):
             if not is_not_found(e):
                 raise
             out.append(f"Album fehlt: {a}")
-    return out
+    return out + pgroup_missing(tree)
+
+
+def pgroup_missing(tree):
+    """Personen-Gruppen der Selektion, die es nicht (mehr) gibt oder die noch keine Person haben (wie «Tag fehlt»)."""
+    ids = rule_refs(tree)["pgroup"]
+    if not ids:
+        return []
+    by = {g["id"]: g for g in load_pgroups()}
+    out = [f"Gruppe ohne Person: {by[i]['label']}" for i in sorted(ids) if i in by and not pgroup_people(by[i]["rule"])]
+    return (["Gruppe fehlt"] if ids - by.keys() else []) + out  # ID sagt dem Benutzer nichts
+
+
+def pgroup_tree(g):
+    """Formel einer Personen-Gruppe als Regel-Baum (Normalform, ohne «ohne»)."""
+    def conv(n):
+        return n if "person" in n else {"op": n["op"], "items": [conv(x) for x in n["items"]], "without": []}
+    return conv(pgroup_norm(g["rule"]))
+
+
+def expand_pgroups(tree, by=None):
+    """Bausteine {"pgroup": id} durch die Formel der Gruppe ersetzen; fehlende Gruppe = leere ODER-Klammer (trifft nichts)."""
+    if by is None:
+        if not rule_refs(tree)["pgroup"]:
+            return tree
+        by = {g["id"]: g for g in load_pgroups()}
+    if "pgroup" in tree:
+        g = by.get(tree["pgroup"])
+        return pgroup_tree(g) if g and pgroup_people(g["rule"]) else {"op": "or", "items": [], "without": []}
+    if not is_group(tree):
+        return tree
+    return dict(tree, items=[expand_pgroups(x, by) for x in tree["items"]],
+                without=[expand_pgroups(x, by) for x in tree.get("without", [])])
+
+
+def pgroup_dead_in(tree, known):
+    """Namen der Gruppen (nicht im «ohne»), die wegen gelöschter Personen kein Foto mehr treffen."""
+    ids = {n["pgroup"] for n, neg in rule_leaves(tree) if "pgroup" in n and not neg}
+    out = []
+    for g in load_pgroups() if ids else []:
+        if g["id"] in ids:
+            rule = pgroup_norm(g["rule"])
+            gone = {i for i in pgroup_people(rule) if i not in known}
+            if gone and pgroup_dead(rule, gone):
+                out.append(g["label"])
+    return sorted(out)
 
 
 def clean_ym(p):
@@ -530,6 +687,18 @@ def clean_rule(r):
 def simple_people(tree):
     """Nur Personen, keine Klammern: so speichern wie bisher (people/logic/exclude), dann rechnet alles andere wie gewohnt."""
     return all(not is_group(x) and "person" in x for x in tree["items"] + tree["without"])
+
+
+def leaf_filter(n):
+    """Immich-Filter eines Merkmal-Bausteins (Kamera, Bewertung, Favorit, Art), alle serverseitig in /search/metadata."""
+    if "camera" in n:
+        return {CAMERA_FIELDS[f]: {"eq": v} for f, v in n["camera"].items()}
+    if "rating" in n:
+        return {"rating": {"gte": n["rating"]}}
+    if "favorite" in n:
+        return {"isFavorite": {"eq": True}}
+    f, v = KIND_FILTER[n["kind"]]
+    return {f: {"eq": v}}
 
 
 def taken_at(period):
@@ -583,6 +752,8 @@ class RuleEval:
                 return ids
 
     def node(self, n):
+        if "pgroup" in n:
+            return self.node(expand_pgroups(n))
         return self.group(n if is_group(n) else {"op": "and", "items": [n], "without": []})
 
     def group(self, g):
@@ -612,6 +783,9 @@ class RuleEval:
                     src = x["source"]
                     if not src.startswith("p:") and _src.get("fast", True):
                         flt["libraryId"] = {"eq": None if src == UPLOAD_SOURCE else src}
+                elif kind in ("camera", "rating", "favorite", "kind") and not used & set(leaf_filter(x)):
+                    used |= set(leaf_filter(x))
+                    flt.update(leaf_filter(x))
                 elif kind == "folder" and fold is None:
                     fold = x["folder"]
                     flt["originalPath"] = {"startsWith": fold["path"] + "/"}
@@ -667,7 +841,10 @@ def preview(p):
                           "exclude": [check_id(x) for x in p.get("exclude", []) if x]})
         if not tree["items"]:
             raise ValueError("Mindestens eine Person wählen")
-    key = json.dumps(tree, sort_keys=True)
+    miss = pgroup_missing(tree)
+    if miss:
+        raise ValueError(" · ".join(miss))
+    key = json.dumps(expand_pgroups(tree), sort_keys=True)  # Gruppe geändert = neu suchen
     hit = _PV_CACHE.get(key)
     if not p.get("cursor") or not hit or time.time() - hit[0] > 120:
         ev = RuleEval()
@@ -707,8 +884,11 @@ def save_search_albums(data):
 def search_hits(p, fresh=False):
     """Alle Treffer einer Suche, neueste zuerst, mit Tag (Lokalzeit) pro Foto. 120 s im Speicher, für Blättern und Ziel."""
     tree = clean_rule(p.get("rule") or {})
+    miss = pgroup_missing(tree)
+    if miss:
+        raise ValueError(" · ".join(miss))
     archived = bool(p.get("archived"))
-    key = json.dumps([tree, archived], sort_keys=True)
+    key = json.dumps([expand_pgroups(tree), archived], sort_keys=True)
     hit = _SA_CACHE.get(key)
     if fresh or not hit or time.time() - hit[0] > 120:
         ev = RuleEval(archived=archived)
@@ -731,6 +911,28 @@ def exact_smart(album_id):
     return next((d for d in load_defs() if d.get("albumId") == album_id and d.get("mode", "exact") == "exact"), None)
 
 
+def search_album_recent(limit=8):
+    """Zuletzt erstellte bzw. ergänzte Alben aus einer Suche (AC6), mit Regel für «Suche bearbeiten». Ohne Tags, ohne gelöschte."""
+    data = load_search_albums()
+    recs = sorted(((a, r) for a, r in data.items() if not r.get("tag") and not a.startswith("tag:") and r.get("runs")),
+                  key=lambda x: x[1]["runs"][-1].get("when") or "", reverse=True)
+    if not recs:
+        return {"albums": []}
+    have = {a["id"]: a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)}
+    out = []
+    for aid, r in recs:
+        a = have.get(aid)
+        if not a:
+            continue
+        out.append({"albumId": aid, "name": a.get("albumName") or r.get("name") or "", "count": a.get("assetCount") or 0,
+                    "thumb": a.get("albumThumbnailAssetId") or "", "when": r["runs"][-1].get("when") or "",
+                    "created": bool(r.get("created")), "rule": r.get("rule") or {}, "archived": bool(r.get("archived")),
+                    "exclude": r.get("exclude") or [], "exact": bool(exact_smart(aid))})
+        if len(out) >= limit:
+            break
+    return {"albums": out}
+
+
 def search_album_preview(p):
     """Eine Seite Treffer (200, nach Tag gruppierbar) und die Anzahl; mit target: welche Fotos schon im Album sind."""
     _, _, order, days = search_hits(p, fresh=not p.get("cursor"))
@@ -741,6 +943,8 @@ def search_album_preview(p):
     page = order[off:off + 200]
     out = {"ids": page, "days": {i: days[i] for i in page}, "count": len(order),
            "next": str(off + 200) if off + 200 < len(order) else None}
+    if not p.get("cursor") and p.get("exclude"):  # «Suche bearbeiten»: früher abgewählte, die noch Treffer sind
+        out["exIn"] = sorted(clean_exclude(p.get("exclude")) & set(order))
     target, tag = p.get("target"), p.get("tag")
     if target or tag:  # Ziel Album oder Tag (C2)
         have = tag_ids(check_id(tag)) if tag else album_ids(check_id(target))
@@ -873,15 +1077,16 @@ def search_album_undo(p):
     return {"ok": True, "deleted": run["new"], "removed": len(run["added"])}
 
 
-SUGGEST_TYPES = ("country", "state", "city")
+SUGGEST_TYPES = ("country", "state", "city", "camera-make", "camera-model", "camera-lens-model")
 
 
 def suggest(q):
-    """Werte für Ort-Bausteine aus Immich (wie Immich sie speichert, darum wählen statt tippen)."""
+    """Werte für Ort- und Kamera-Bausteine aus Immich (wie Immich sie speichert, darum wählen statt tippen).
+    Kamera: Hersteller grenzt Modelle ein, Hersteller und Modell die Objektive (camera-lens-model ab Immich 3.4)."""
     typ = q.get("type", [""])[0]
     if typ not in SUGGEST_TYPES:
-        raise ValueError("Vorschläge nur für country, state, city")
-    params = {"type": typ, **{k: q[k][0] for k in ("country", "state") if q.get(k, [""])[0]}}
+        raise ValueError("Vorschläge nur für " + ", ".join(SUGGEST_TYPES))
+    params = {"type": typ, **{k: q[k][0] for k in ("country", "state", "make", "model") if q.get(k, [""])[0]}}
     vals = api("GET", "/search/suggestions?" + urllib.parse.urlencode(params)) or []
     return sorted({v for v in vals if isinstance(v, str) and v.strip()}, key=str.casefold)
 
@@ -892,7 +1097,7 @@ def apply_cover(d, album, ids):
     if not cover:
         return ""
     if cover not in ids:
-        return "Titelbild ist nicht mehr im Album – unter „Bearbeiten“ ein anderes wählen"
+        return "Titelbild ist nicht mehr im Album – unter «Bearbeiten» ein anderes wählen"
     if album.get("albumThumbnailAssetId") != cover:
         try:
             api("PATCH", f"/albums/{d['albumId']}", {"albumThumbnailAssetId": cover})
@@ -1044,7 +1249,7 @@ def sync_one(d):
         album = api("GET", f"/albums/{d['albumId']}")
     except ImmichError as e:
         if is_not_found(e):
-            raise AlbumMissing("Album wurde in Immich gelöscht – „Album neu anlegen“ oder Regel löschen") from e
+            raise AlbumMissing("Album wurde in Immich gelöscht – «Album neu anlegen» oder Regel löschen") from e
         raise
     # Gelöschte oder zusammengeführte Personen: Die Suche fände dann nichts, und im Modus "exakt"
     # würde das Album geleert. Deshalb abbrechen (eingeschlossene) bzw. ignorieren (ausgeschlossene).
@@ -1066,6 +1271,10 @@ def sync_one(d):
     miss = rule_missing(tree)
     if miss:
         raise SyncStop(" · ".join(miss) + " – Regel bearbeiten")
+    dead = pgroup_dead_in(tree, known)
+    if dead:
+        raise SyncStop("Gruppe trifft kein Foto mehr (Person in Immich gelöscht): " + ", ".join(dead)
+                       + " – Gruppe bearbeiten")
     fmiss = folder_missing(tree)
     if fmiss:
         raise SyncStop(" · ".join(f"Ordner nicht gefunden: {p}" for p in fmiss) + ". Umbenannt? Neuen Ordner wählen.")
@@ -1128,7 +1337,9 @@ def sync_def(def_id):
                 update_def(def_id, **res)
             except AlbumMissing as e:
                 log(f"Sync '{d['name']}': {e}")
-                update_def(def_id, albumMissing=True, lastError=str(e), lastSync=now())
+                with defs_lock:  # inzwischen neu angelegt: der alte Abgleich darf das neue Album nicht als gelöscht melden
+                    if (get_def(def_id) or {}).get("albumId") == d["albumId"]:
+                        update_def(def_id, albumMissing=True, lastError=str(e), lastSync=now())
             except SyncStop as e:
                 log(f"Sync '{d['name']}' gestoppt: {e}")
                 update_def(def_id, lastError=str(e), lastSync=now())
@@ -1198,7 +1409,13 @@ def job_previews():
     return {"summary": f"{_pv_job['built']} Vorschaubilder erstellt", "errors": list(_pv_job["errors"])}
 
 
-JOBS = jobmod.Jobs(DATA_DIR, SYNC_INTERVAL_MIN, log, NTFY_URL, NTFY_TOKEN)
+def jobs_audit(by, what):
+    """Pausieren und Uhrzeit (jobs.py) ins Protokoll; by = Benutzer der Seite oder «Smart Albums» (Hub)."""
+    set_actor(by)
+    act("Jobs: " + what)
+
+
+JOBS = jobmod.Jobs(DATA_DIR, SYNC_INTERVAL_MIN, log, NTFY_URL, NTFY_TOKEN, brand="Smart Albums", pause_api=True, audit=jobs_audit)
 JOBS.add("sync", "Smart-Alben abgleichen", "Sucht pro Smart-Album die passenden Fotos in Immich und fügt neue hinzu. "
          "Bei «Exakt» wird entfernt, was nicht mehr passt; pausierte Alben bleiben, wie sie sind.", job_sync)
 JOBS.add("gallery", "Öffentliche Galerie", "Liest die Fotos der gewählten Alben neu ein und pflegt ihre Immich-Links.", job_gallery)
@@ -1208,6 +1425,14 @@ if TRIGGER_ON:
     JOBS.add("creator", "Album Creator", "Legt aus der Ordnerstruktur der externen Bibliothek Alben an. Läuft im eigenen Container, "
              "Takt und Start unter Album Creator.", None, kind="extern")
 CREATOR_ST = {}
+
+
+def creator_counts(st):
+    """Kennzahlen eines Laufs für das Jobs-Protokoll (Album Creator api 2), sonst leer."""
+    if not isinstance(st, dict):
+        return ""
+    n = lambda k: f"{int(st.get(k) or 0):,}".replace(",", "'")
+    return f" ({n('created')} Alben neu, {n('updated')} ergänzt, {n('assets')} Fotos hinzugefügt)"
 
 
 def creator_watch():
@@ -1230,19 +1455,31 @@ def creator_watch():
             if fin and not s.get("running") and fin != JOBS.cfg["seen"].get("creator"):
                 ok = s.get("result") == "ok"
                 JOBS.record("creator", s.get("started"), fin, ok,
-                            f"{'Scan + Alben' if s.get('mode') == 'full' else 'Nur Alben'}: {'erfolgreich' if ok else s.get('result') or 'unbekannt'}",
+                            f"{'Bibliothek einlesen, dann Alben' if s.get('mode') == 'full' else 'Alben nachführen'}: "
+                            f"{'erfolgreich' if ok else s.get('result') or 'unbekannt'}" + creator_counts(s.get("stats")),
                             [] if ok else [f"Lauf endete mit «{s.get('result') or '?'}»"] + (s.get("log") or [])[-3:],
                             s.get("log") or [], "zeitplan" if s.get("trigger") == "zeitplan" else "von Hand")
                 with JOBS.lock:
                     JOBS.cfg["seen"]["creator"] = fin
                     JOBS._save()
-                if ok and "smarttags" in JOBS.jobs:  # neue Fotos in den Alben: Smart-Tags gleich nachziehen (C3)
-                    JOBS.run_now("smarttags", "Album Creator")
+                if ok and "smarttags" in JOBS.jobs and not JOBS.paused("smarttags"):  # neue Fotos: Smart-Tags nachziehen (C3)
+                    try:
+                        JOBS.run_now("smarttags", "Album Creator")
+                    except jobmod.JobPaused:  # pausierter Job läuft nie
+                        pass
         time.sleep(JOBS_POLL_SEC)
 
 
 def jobs_state():
-    return JOBS.status({"creator": CREATOR_ST})
+    return JOBS.status({"creator": {**CREATOR_ST, "actions": ["run"]}})
+
+
+def jobs_internal():
+    """Vertrag GET /api/internal/jobs (Jobs-Hub, api 1): nur Zustand aus dem Speicher, ruft Immich nicht auf."""
+    zq = ZIPS.queue()  # ZIP-Bau nur als Warteschlange, wenn etwas wartet oder läuft
+    zq = dict(zq, items=zq["items"] + up_queue())  # dazu: Upload übernehmen
+    return JOBS.api("smart", VERSION, "app", {"creator": {**CREATOR_ST, "actions": ["run"]}},
+                    queue=zq if zq["items"] or zq.get("recent") else None)
 
 
 # ------------------------------------------------------------- Freigaben
@@ -1305,7 +1542,7 @@ def apply_link(d, link):
             # Link wurde in Immich von Hand gelöscht -> neu anlegen, aber nie still ohne Passwort
             if old.get("hasPassword") and not link.get("password") and not link.get("removePassword"):
                 raise ValueError("Der Link wurde in Immich gelöscht und hatte ein Passwort – "
-                                 "bitte Passwort neu eingeben oder „Passwort entfernen“ wählen") from e
+                                 "bitte Passwort neu eingeben oder «Passwort entfernen» wählen") from e
             log(f"Link für '{d['name']}' fehlte in Immich – wird neu angelegt")
     if r is None:
         post = {k: v for k, v in body.items() if v is not None}
@@ -1363,7 +1600,7 @@ def clean_formula(p, typ):
         raise ValueError(f"Die Selektion enthält Bausteine, die nicht zum Typ «{TYPE_LABEL[typ]}» passen – Typ «Kombination» wählen")
     pos = list(dict.fromkeys(n["person"] for n, neg in leaves if "person" in n and not neg))
     neg = [x for x in dict.fromkeys(n["person"] for n, neg in leaves if "person" in n and neg) if x not in pos]
-    if typ == "person" and not pos:
+    if typ == "person" and not pos and not any("pgroup" in n and not neg for n, neg in leaves):
         raise ValueError("Typ Person: mindestens eine Person (Gesicht aus Immich) wählen")
     if typ == "folder" and not any("folder" in n and not neg for n, neg in leaves):
         raise ValueError("Typ Ordner: einen Ordner wählen")
@@ -1455,7 +1692,7 @@ def edit_def(def_id, p):
         if not d:
             raise ValueError("Definition nicht gefunden")
         if d.get("albumMissing"):
-            raise ValueError("Das Album fehlt in Immich – zuerst „Album neu anlegen“")
+            raise ValueError("Das Album fehlt in Immich – zuerst «Album neu anlegen»")
         album_cycle(defs, def_id, new.get("rule"))
         if new["name"] != d["name"] or new["description"] != d.get("description", ""):
             api("PATCH", f"/albums/{d['albumId']}", {"albumName": new["name"], "description": new["description"]})
@@ -1480,7 +1717,7 @@ def recreate_def(def_id):
         d.update(albumId=album["id"], albumMissing=False, lastError="", lastWarning="", shareLink=None, extraLinks=[])
         link = None
         if old_link and old_link.get("hasPassword"):
-            d["lastWarning"] = "Der öffentliche Link hatte ein Passwort – bitte unter „Bearbeiten“ neu einrichten"
+            d["lastWarning"] = "Der öffentliche Link hatte ein Passwort – bitte unter «Bearbeiten» neu einrichten"
         elif old_link:
             link = {k: old_link.get(k) for k in ("allowDownload", "showMetadata", "expiresAt", "slug")}
         apply_shares(d, link)
@@ -1678,15 +1915,16 @@ def code_id(code):
 _links_cache = {"at": 0, "links": [], "objects": []}
 
 
-def album_links(fresh=False):
+def album_links(fresh=False, data=None):  # data: schon geladene (Alben, Links), dann ohne eigene Abfrage
     """Alle gültigen Album-Links in Immich als {slug, name, id, albumId, thumb, count, start, end}
     – kurz zwischengespeichert, damit der öffentliche Port Immich nicht bei jedem Aufruf abfragt."""
-    if fresh or time.time() - _links_cache["at"] > 60:
+    if fresh or data or time.time() - _links_cache["at"] > 60:
         out, objs, today = [], [], datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
         pend = load_valid()  # gesperrt bis «Gültig ab»: mit "from", die Übersicht zeigt sie ausgegraut
         # Anzahl, Zeitraum und Titelbild liefert nur /albums (in /shared-links fehlen sie)
-        info = {a["id"]: a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)}
-        for x in api("GET", "/shared-links"):
+        albums, shared = data or ([a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)], api("GET", "/shared-links"))
+        info = {a["id"]: a for a in albums}
+        for x in shared:
             album = x.get("album") or {}
             album = dict(album, **info.get(album.get("id"), {}))
             frm = (pend.get(x["id"]) or {}).get("from", "")
@@ -1793,6 +2031,247 @@ def drop_pic(code):
     pics = load_pics()
     if pics.pop(code, None) is not None:
         save_pics(pics)
+
+
+# ------------------------------------------------------------ Personen-Gruppen (1.0.158)
+# Immich-Personen als Formel ({op, items}, nur Personen, ohne «ohne»), gepflegt hier, gelesen auch von den anderen Marken
+# über GET /api/internal/person-groups (Bearer SMART_HUB_API_KEY). Pro Gruppe: {id, label, rule}.
+PGROUP_FILE = os.path.join(DATA_DIR, "person_groups.json")
+_pgroup_lock = threading.RLock()
+
+
+class PgroupMissing(Exception):
+    """Personen-Gruppe gibt es nicht (mehr): 404."""
+
+
+def load_pgroups():
+    data = load_json_file(PGROUP_FILE)
+    return data.get("groups", []) if isinstance(data, dict) else []
+
+
+def save_pgroups(groups):
+    tmp = PGROUP_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"groups": groups}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, PGROUP_FILE)
+
+
+def pgroup_pid(i):
+    """Person-ID in Personen-Gruppen: Buchstaben, Ziffern und «-», 1–64 Zeichen (beim Speichern und beim Ausliefern)."""
+    check_id(i)
+    if len(i) > 64:
+        raise ValueError("Person-ID zu lang (höchstens 64 Zeichen)")
+    return i
+
+
+def pgroup_pid_ok(i):
+    try:
+        pgroup_pid(i)
+        return True
+    except ValueError:
+        return False
+
+
+def clean_pgroup_rule(n, depth=1):
+    """Formel einer Personen-Gruppe: Klammern mit UND/ODER und Personen, höchstens RULE_DEPTH Ebenen; die oberste darf leer sein."""
+    if not isinstance(n, dict):
+        raise ValueError("Formel ungültig")
+    if "items" in n or "op" in n:
+        if depth > RULE_DEPTH:
+            raise ValueError(f"Höchstens {RULE_DEPTH} Ebenen (Klammern) in der Formel")
+        if n.get("op") not in ("and", "or"):
+            raise ValueError("Verknüpfung muss UND oder ODER sein")
+        if n.get("without"):
+            raise ValueError("Personen-Gruppen kennen kein «ohne»")
+        items = n.get("items") or []
+        if not isinstance(items, list) or len(items) > 500:
+            raise ValueError("Formel ungültig")
+        items = [clean_pgroup_rule(x, depth + 1) for x in items]
+        if depth > 1 and not items:
+            raise ValueError("Jede Klammer braucht mindestens eine Person")
+        return {"op": n["op"], "items": items}
+    if set(n) != {"person"}:
+        raise ValueError("In Personen-Gruppen sind nur Personen erlaubt")
+    return {"person": pgroup_pid(n["person"])}
+
+
+def pgroup_norm(n, top=True):
+    """Normalform für Auswertung und Schnittstelle: leere Klammern weg, Klammern mit nur einem Teil aufgelöst; die oberste bleibt eine Klammer."""
+    if "person" in n:
+        return n
+    items = [pgroup_norm(x, False) for x in n["items"]]
+    items = [x for x in items if "person" in x or x["items"]]
+    items = [x["items"][0] if "items" in x and len(x["items"]) == 1 else x for x in items]
+    if top and len(items) == 1 and "items" in items[0]:  # nur eine Klammer: sie ist die Formel
+        return items[0]
+    return {"op": n["op"], "items": items}
+
+
+def pgroup_people(n):
+    """Alle Personen der Formel, ohne Doppelte, in der Reihenfolge des ersten Auftretens."""
+    if "person" in n:
+        return [n["person"]]
+    return list(dict.fromkeys(p for x in n["items"] for p in pgroup_people(x)))
+
+
+def pgroup_match(rule):
+    """"any"/"all" bei flacher Formel (nur Personen), sonst None: dann braucht es expression."""
+    if all("person" in x for x in rule["items"]):
+        return "any" if rule["op"] == "or" else "all"
+    return None
+
+
+def pgroup_expr(n):
+    """Formel im Format der Schnittstelle: {"person": id} | {"all": [...]} | {"any": [...]}."""
+    if "person" in n:
+        return {"person": n["person"]}
+    return {"all" if n["op"] == "and" else "any": [pgroup_expr(x) for x in n["items"]]}
+
+
+def pgroup_dead(n, gone):
+    """Trifft dieser Teil wegen gelöschter Personen kein Foto mehr? UND: ein Teil tot genügt, ODER: alle Teile tot."""
+    if "person" in n:
+        return n["person"] in gone
+    if n["op"] == "and":
+        return any(pgroup_dead(x, gone) for x in n["items"])
+    return bool(n["items"]) and all(pgroup_dead(x, gone) for x in n["items"])
+
+
+def pgroup_dead_brackets(n, gone):
+    """Anzahl Klammern unter n, die nichts mehr treffen (die äusserste zählt, darin nicht weiter)."""
+    return sum((1 if pgroup_dead(x, gone) else pgroup_dead_brackets(x, gone)) for x in n["items"] if "items" in x)
+
+
+def pgroup_lost(rule, gone):
+    """Hinweis an der Gruppe: {"kind": "group", "n": gelöschte Personen} wenn die ganze Formel nichts mehr trifft,
+    {"kind": "brackets", "n": tote Klammern} wenn nur ein Teil, sonst None."""
+    if not gone:
+        return None
+    if pgroup_dead(rule, gone):
+        return {"kind": "group", "n": len(gone)}
+    k = pgroup_dead_brackets(rule, gone)
+    return {"kind": "brackets", "n": k} if k else None
+
+
+def pgroup_view(g, names):
+    """Eine Gruppe für Oberfläche und Schnittstelle; names = {id: Name} aus Immich oder None (nicht erreichbar)."""
+    rule = pgroup_norm(g["rule"])
+    ids = pgroup_people(rule)
+    out = {"id": g["id"], "label": g["label"], "match": pgroup_match(rule), "person_ids": ids,
+           "names": [(names or {}).get(i, "") for i in ids], "expression": pgroup_expr(rule)}
+    if names is not None:  # ohne Immich ist unklar, ob jemand fehlt: kein Hinweis
+        gone = [i for i in ids if i not in names]
+        out["gone"] = gone
+        out["warn"] = pgroup_lost(rule, set(gone))
+        out["lost"] = out["warn"] is not None
+    return out
+
+
+def pgroup_names():
+    """{id: Name} aller Immich-Personen (auch ausgeblendete), None wenn Immich nicht erreichbar ist."""
+    try:
+        return known_people()
+    except (ImmichError, OSError):
+        return None
+
+
+def pgroups_sorted():
+    return sorted(load_pgroups(), key=lambda g: g["label"].lower())
+
+
+def pgroup_uses():
+    """{Gruppen-ID: Anzahl Regeln} über Smart-Alben, Smart-Tags und Album Creator (für die Rückfrage beim Löschen)."""
+    trees = [rule_tree(d) for d in load_defs()] + [r["rule"] for r in load_tag_rules() if r.get("rule")]
+    sa = load_search_albums()
+    trees += [r["rule"] for r in (sa.values() if isinstance(sa, dict) else []) if isinstance(r, dict) and r.get("rule")]
+    out = {}
+    for t in trees:
+        for i in rule_refs(t)["pgroup"]:
+            out[i] = out.get(i, 0) + 1
+    return out
+
+
+def pgroups_admin():
+    nm, uses = pgroup_names(), pgroup_uses()
+    return {"groups": [dict(pgroup_view(g, nm), rule=g["rule"], uses=uses.get(g["id"], 0)) for g in pgroups_sorted()],
+            "names_ok": nm is not None}
+
+
+def pgroups_internal():
+    """Nur lesen; Namen frisch aus Immich, ohne Immich trotzdem die Gruppen mit leeren Namen (names_ok false)."""
+    nm = pgroup_names()
+    groups = [pgroup_view(g, nm) for g in pgroups_sorted()]
+    # Entwurf ohne Person (erst Name vergeben) ist noch keine Gruppe; ungültige IDs (Datei von Hand geändert) gehen nie nach aussen
+    groups = [g for g in groups if g["person_ids"] and all(pgroup_pid_ok(i) for i in g["person_ids"])]
+    for g in groups:
+        for k in ("lost", "gone", "warn"):
+            g.pop(k, None)
+    return {"version": 1, "names_ok": nm is not None, "groups": groups}
+
+
+def clean_pgroup_label(v):
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError("Name fehlt")
+    v = " ".join(v.split())
+    if len(v) > 120:
+        raise ValueError("Name zu lang (höchstens 120 Zeichen)")
+    return v
+
+
+def pgroup_create(p):
+    label = clean_pgroup_label(p.get("label"))
+    rule = clean_pgroup_rule(p.get("rule") or {"op": "or", "items": []})
+    with _pgroup_lock:
+        groups = load_pgroups()
+        g = {"id": "pg_" + secrets.token_hex(4), "label": label, "rule": rule}
+        groups.append(g)
+        save_pgroups(groups)
+    protocol(f"Personen-Gruppe «{label}» angelegt")
+    return {"id": g["id"]}
+
+
+def pgroup_update(gid, p):
+    with _pgroup_lock:
+        groups = load_pgroups()
+        g = next((x for x in groups if x["id"] == gid), None)
+        if not g:
+            raise PgroupMissing("Personen-Gruppe nicht gefunden")
+        if "label" in p:
+            g["label"] = clean_pgroup_label(p["label"])
+        if "rule" in p:
+            g["rule"] = clean_pgroup_rule(p["rule"])
+        save_pgroups(groups)
+    return {"ok": True}
+
+
+def pgroup_delete(gid):
+    with _pgroup_lock:
+        groups = load_pgroups()
+        g = next((x for x in groups if x["id"] == gid), None)
+        if not g:
+            raise PgroupMissing("Personen-Gruppe nicht gefunden")
+        save_pgroups([x for x in groups if x["id"] != gid])
+    protocol(f"Personen-Gruppe «{g['label']}» gelöscht")
+    return {"ok": True}
+
+
+_pcount = {"t": 0.0, "n": {}}
+
+
+def people_counts():
+    """Anzahl Fotos pro benannter Person für die Auswahl-Tabelle; Immich zählt einzeln, darum 1 h zwischengespeichert."""
+    if time.time() - _pcount["t"] < 3600 and _pcount["n"]:
+        return _pcount["n"]
+
+    def one(pid):
+        try:
+            return pid, (api("GET", f"/people/{pid}/statistics") or {}).get("assets")
+        except ImmichError:
+            return pid, None
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        n = dict(ex.map(one, [p["id"] for p in list_people()]))
+    _pcount.update(t=time.time(), n=n)
+    return n
 
 
 # ------------------------------------------------------------ Personen (1.0.109)
@@ -2539,7 +3018,7 @@ def retire_code(code):
     codes = known_codes()
     if code not in codes:
         raise ValueError("Unbekannte Person")
-    # Codes dürfen „-“ enthalten: Links eines längeren Codes mit gleichem Anfang nicht mitnehmen
+    # Codes dürfen «-» enthalten: Links eines längeren Codes mit gleichem Anfang nicht mitnehmen
     longer = [c for c in codes if len(c) > len(code) and c.startswith(code + "-")]
 
     def mine(slug):
@@ -2635,33 +3114,39 @@ def trigger_status():
         s = trigger("GET", "/status")
     except ValueError as e:  # Panel zeigt den Grund, statt dass die Box verschwindet
         return {"configured": True, "error": str(e)}
-    keep = ("running", "mode", "phase", "started", "finished", "result", "trigger")
-    # schedule fehlt bei einem Album Creator ohne /schedule (server.py vor 17.11.2026): Panel zeigt dann den Hinweis
-    return {"configured": True, **{k: s.get(k) for k in keep}, "schedule": s.get("schedule"), "log": (s.get("log") or [])[-15:]}
+    keep = ("running", "mode", "phase", "started", "finished", "result", "trigger", "scanSecs", "stats", "events")
+    # schedule fehlt bei einem Album Creator ohne /schedule (server.py vor 17.11.2026): Panel zeigt dann den Hinweis.
+    # events/stats/runError ab Album Creator api 2 (29.11.2026); ältere liefern nur log, das Panel zeigt dann die Textzeilen.
+    return {"configured": True, **{k: s.get(k) for k in keep}, "runError": s.get("error"), "api": s.get("api") or 1,
+            "schedule": s.get("schedule"), "log": (s.get("log") or [])[-60:]}
 
 
 def trigger_run(mode):
     if mode not in ("albums", "full"):
         raise ValueError("Modus: albums oder full")
     r = trigger("POST", f"/run?mode={mode}")
-    act(f"Album Creator gestartet ({'Scan + Alben' if mode == 'full' else 'nur Alben'})")
+    act(f"Album Creator gestartet ({'Bibliothek einlesen, dann Alben' if mode == 'full' else 'Alben nachführen'})")
     return r
 
 
-def trigger_schedule(minutes, mode):
-    """Zeitplan des Album Creators setzen (0 = aus); gespeichert wird im Album Creator selbst."""
+def trigger_schedule(minutes, mode, at=None):
+    """Zeitplan des Album Creators setzen (0 = aus); at "HH:MM" nur bei einmal am Tag. Gespeichert wird im Album Creator selbst."""
     if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= 7 * 24 * 60:
         raise ValueError("Zeitplan: Minuten von 0 bis 10080")
     if mode not in ("albums", "full"):
         raise ValueError("Modus: albums oder full")
+    at = at or None
+    if at is not None and (minutes != 1440 or not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+        raise ValueError("Uhrzeit nur als HH:MM und nur bei «einmal am Tag»")
     try:
-        r = trigger("POST", "/schedule", {"minutes": minutes, "mode": mode})
+        r = trigger("POST", "/schedule", {"minutes": minutes, "mode": mode, **({"at": at} if at else {})})
     except ValueError as e:
         if "(404)" in str(e):
             raise ValueError("Der Album Creator kennt den Zeitplan noch nicht: den Album Creator aktualisieren (neuere Version mit Zeitplan nötig) "
                              "und den Container immich-album-creator neu starten.") from e
         raise
-    act("Album-Creator-Zeitplan: " + (f"alle {minutes} min, {'Scan + Alben' if mode == 'full' else 'nur Alben'}" if minutes else "aus"))
+    act("Album-Creator-Zeitplan: " + (f"alle {minutes} min{f' um {at}' if at else ''}, "
+                                      f"{'Bibliothek einlesen, dann Alben' if mode == 'full' else 'Alben nachführen'}" if minutes else "aus"))
     return r
 
 
@@ -2669,7 +3154,7 @@ slugify = gallery.slugify
 
 
 def person_label(code, c, names):
-    """Anzeigename einer Person: eigener Name, sonst „Person - X“ aus dem Albumtitel, sonst erster Albumtitel."""
+    """Anzeigename einer Person: eigener Name, sonst «Person - X» aus dem Albumtitel, sonst erster Albumtitel."""
     person = next((t.split(" - ", 1)[1] for t, _ in c["albums"] if t.lower().startswith("person - ")), "")
     return names.get(code) or person or (c["albums"][0][0] if c["albums"] else code)
 
@@ -2729,7 +3214,7 @@ _pv_lock = threading.Lock()
 
 
 def visible_photos(album_id):
-    """Fotos eines Albums, die in eine Vorschau dürfen: wie die Galerie ohne Papierkorb und gesperrten Ordner, ohne Tag „nicht-öffentlich“."""
+    """Fotos eines Albums, die in eine Vorschau dürfen: wie die Galerie ohne Papierkorb und gesperrten Ordner, ohne Tag «nicht-öffentlich»."""
     flt = {"albumIds": {"any": [album_id]}, "trashedAt": {"eq": None}, "visibility": {"in": ["timeline", "archive"]}}
     ids, tag = search_ids(flt), GALLERY.private_tag()
     return ids - search_ids({**flt, "tagIds": {"any": tag}}) if tag and ids else ids
@@ -2927,7 +3412,7 @@ def preview_status(links=None):
 
 
 def new_preview(link_id):
-    """Knopf „Neues Vorschaubild“: neue Zufallsauswahl für einen Link."""
+    """Knopf «Neues Vorschaubild»: neue Zufallsauswahl für einen Link."""
     t = next((t for t in preview_links() if t["key"] == link_id), None)
     if not t:
         raise ValueError("Unbekannter Link")
@@ -3184,21 +3669,33 @@ def set_valid_from(link_id, frm):
     return {"validFrom": frm if later else ""}
 
 
-WAIT_PAGE = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
+# Öffentliche Hinweis- und ZIP-Seiten (GD 1.0.188/1.0.189): eine zentrierte Karte, oben die Kleinzeile der Marke.
+# Ohne «</head>»: NPM setzt auf den Links-Hosts sein Umami-Skript vor «</head>» (sub_filter), das hier die CSP verletzen
+# würde. Die Seiten melden selbst über den Baustein (inline, Hash in der CSP).
+CARD_PAGE = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>{title}</title><style>
 body{{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
-background:#f5f6f8;color:#1f2933}}main{{max-width:28rem;margin:1.5rem;padding:2rem 2.2rem;background:#fff;border-radius:14px;
-box-shadow:0 2px 14px rgba(0,0,0,.08);text-align:center}}h1{{font-size:1.25rem;margin:0 0 .6rem}}p{{margin:0;color:#52606d}}
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#e5e5e5}}main{{background:#1d1d1d}}p{{color:#9ca3af}}}}
-</style></head><body><main><h1>{title}</h1><p>{text}</p></main></body></html>"""
-# Umami auf jeder Hinweisseite (Vorlage Kap. 7): kein Auto-Track; Aufruf mit maskiertem Pfad (/share/ oder /s/ aus data-k,
-# nie Key/Slug/Code), Referrer leer, dazu Ereignis «Hinweis» mit grund aus data-g. saWait gilt für jedes Senden, auch fürs
-# Ereignis (sonst stünde die echte Adresse drin). Ein Skript für alle Fälle, also ein Hash in der CSP
-WAIT_JS = """window.saWait=(k,p)=>{if(p){p.url='/'+(document.documentElement.dataset.k||'s')+'/';p.referrer=''}return p};
-addEventListener('load',()=>{const g=document.documentElement.dataset.g;if(window.umami&&g){umami.track();umami.track('Hinweis',{grund:g})}});"""
-WAIT_CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src " + UMAMI_ORIGIN
-            + f" 'sha256-{base64.b64encode(hashlib.sha256(WAIT_JS.encode()).digest()).decode()}'; connect-src " + (UMAMI_ORIGIN or "'none'"))
+background:#f5f6f8;color:#1f2933}}main{{box-sizing:border-box;width:min(28rem,calc(100% - 3rem));margin:1.5rem;padding:2rem 2.2rem;
+background:#fff;border-radius:14px;box-shadow:0 2px 14px rgba(0,0,0,.08);text-align:center}}
+.brand{{margin:0 0 .9rem;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#7b8794}}
+h1{{font-size:1.25rem;margin:0 0 .6rem;overflow-wrap:anywhere}}p{{margin:0 0 .8rem;color:#52606d}}
+input{{font:inherit;padding:8px 10px;width:100%;box-sizing:border-box;border:1px solid #cbd2d9;border-radius:8px}}
+.btn{{display:inline-block;font:inherit;padding:10px 18px;background:#2f6f8f;color:#fff;border:0;border-radius:8px;
+text-decoration:none;cursor:pointer}}.err{{color:#b91c1c}}.hint{{font-size:14px;opacity:.8}}
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#e5e5e5}}main{{background:#1d1d1d}}p{{color:#9ca3af}}
+input{{background:#111;color:#e5e5e5;border-color:#3e4c59}}.err{{color:#f87171}}}}
+</style>{umami}<body><main><p class="brand">Immich Smart Albums</p><h1>{title}</h1>{body}</main></body></html>"""
+
+
+def card_html(lang, title, body, umami=""):
+    return CARD_PAGE.format(lang="en" if lang == "en" else "de", title=title, body=body, umami=umami)
+
+
+# Umami auf jeder Hinweisseite: Baustein inline mit Pfad /link/hinweis (nie Key/Slug/Code, Referrer leer), dazu Ereignis
+# «Hinweis» mit grund aus data-g. Ein Skript für alle Fälle, also feste Hashes in der CSP
+WAIT_CSP = ("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; script-src " + UMAMI_ORIGIN
+            + f" {csp_hash(HP_UMAMI_JS)} {csp_hash(HP_HINT_JS)}; connect-src " + (UMAMI_ORIGIN or "'none'"))
 HINT_GRUENDE = ("ungueltig", "abgelaufen", "nicht-aktiv", "noch-nicht", "passwort", "basis")
 
 
@@ -3208,14 +3705,13 @@ def is_hint_page(parts):
             or (len(parts) == 3 and parts[:2] == ["og", "wait"]))
 
 
-def hint_html(page, grund, kind="s"):
-    """Hinweisseite mit Umami (nur mit UMAMI_LINKS_ID): Skript in den Kopf, Präfix und Grund als data-k/data-g an <html>."""
-    if not UMAMI_LINKS:
-        return page
+def hint_html(title, body, grund, lang="de"):
+    """Hinweisseite als Karte (card_html) mit Umami (nur mit UMAMI_LINKS_ID): Baustein und Ereignis inline, Grund als data-g an <html>."""
     assert grund in HINT_GRUENDE, grund
-    um = f"<script>{WAIT_JS}</script>" + umami_tag(UMAMI_LINKS, tag=UMAMI_TAG_LINKS, auto_track="false", before_send="saWait")
-    page = page.replace("</head>", um + "</head>", 1)
-    return page.replace("<html ", f'<html data-k="{"share" if kind == "share" else "s"}" data-g="{grund}" ', 1)
+    if not UMAMI_LINKS:
+        return card_html(lang, title, body)
+    um = umami_tags(UMAMI_LINKS, "/link/hinweis", inline=True) + f"<script>{HP_HINT_JS}</script>"
+    return card_html(lang, title, body, um).replace("<html ", f'<html data-g="{grund}" ', 1)
 MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -3223,10 +3719,8 @@ def wait_page(frm, lang, kind="s"):
     """Hinweis für frühe Besucher eines Links mit «Gültig ab» (Entscheid 39). kind: share (Key) oder s (Slug), nur für Umami."""
     if lang == "en":
         d = f"{int(frm[8:10])} {MONTHS_EN[int(frm[5:7]) - 1]} {frm[:4]}"
-        page = WAIT_PAGE.format(lang="en", title="Not yet valid", text=f"This link is valid from {d}.")
-    else:
-        page = WAIT_PAGE.format(lang="de", title="Noch nicht gültig", text=f"Dieser Link ist ab {de_date(frm)} gültig.")
-    return hint_html(page, "noch-nicht", kind)
+        return hint_html("Not yet valid", f"<p>This link is valid from {d}.</p>", "noch-nicht", "en")
+    return hint_html("Noch nicht gültig", f"<p>Dieser Link ist ab {de_date(frm)} gültig.</p>", "noch-nicht")
 
 
 def link_options(o):
@@ -3358,16 +3852,22 @@ def backfill_created(index, names):
 
 def share_state():
     """Personen (Codes) mit ihren Alben und die Immich-Alben zur Auswahl."""
-    index, names, links = known_codes(), load_rcpt(), album_links(fresh=True)
+    # Immich nur einmal pro Liste fragen, alles gleichzeitig (1.0.161)
+    with concurrent.futures.ThreadPoolExecutor(5) as ex:
+        f_own, f_shared = ex.submit(api, "GET", "/albums"), ex.submit(api, "GET", "/albums?shared=true")
+        f_links, f_people, f_users = ex.submit(api, "GET", "/shared-links"), ex.submit(list_people), ex.submit(api, "GET", "/users")
+    own_albums, shared_albums, all_links, people = f_own.result(), f_shared.result(), f_links.result(), f_people.result()
+    index, names = known_codes(), load_rcpt()
+    links = album_links(data=(own_albums + shared_albums, all_links))
     backfill_created(index, names)
     created, by_slug = created_slugs(), {x["slug"]: x for x in links}
     pics, out, by_name = load_pics(), [], {}
-    persons, views, all_links = load_persons(), load_views(), api("GET", "/shared-links")
+    persons, views = load_persons(), load_views()
     ids_of = {}  # Links pro Person, für «Zuletzt aktiv»
     for x in all_links:
         if x.get("slug"):
             ids_of.setdefault(slug_code(x["slug"], index), []).append(x["id"])
-    for x in list_people():  # Vorschlag: Immich-Person mit genau demselben Namen
+    for x in people:  # Vorschlag: Immich-Person mit genau demselben Namen
         by_name.setdefault(x["name"].strip().lower(), []).append(x)
 
     def dl(sl):
@@ -3416,11 +3916,11 @@ def share_state():
         n[3] += bool(x.get("password"))
     # Alle Immich-Alben, auch die von anderen mit mir geteilten (Entscheid Roger 18.11.2026, 1.0.95)
     alb = {}
-    for q in ("", "?shared=true"):
-        for a in api("GET", "/albums" + q):
-            alb.setdefault(a["id"], dict(a, own=q == ""))
+    for own, rows in ((True, own_albums), (False, shared_albums)):
+        for a in rows:
+            alb.setdefault(a["id"], dict(a, own=own))
     try:
-        unames = {u["id"]: u.get("name") or "" for u in api("GET", "/users")}
+        unames = {u["id"]: u.get("name") or "" for u in f_users.result()}
     except ImmichError:
         unames = {}
 
@@ -4586,6 +5086,10 @@ def sync_tag_rule(r):
     known = known_people()
     if {n["person"] for n, neg in rule_leaves(tree) if "person" in n and not neg} - set(known):
         raise SyncStop("Person nicht mehr in Immich (gelöscht oder zusammengeführt) – Smart-Tag bearbeiten")
+    dead = pgroup_dead_in(tree, known)
+    if dead:
+        raise SyncStop("Gruppe trifft kein Foto mehr (Person in Immich gelöscht): " + ", ".join(dead)
+                       + " – Gruppe bearbeiten")
     want = RuleEval(known).node(tree)
     key = stag_key(r["id"])
     with stag_lock:
@@ -4639,11 +5143,22 @@ def run_tag_rule(rid):
         _stag_running.discard(rid)
 
 
-def start_tag_rule(rid):
-    """«Jetzt taggen» und nach dem Speichern: über den Job, damit nie zwei Läufe gleichzeitig taggen."""
+def start_tag_rule(rid, quiet=True):
+    """«Jetzt taggen» und nach dem Speichern: über den Job, damit nie zwei Läufe gleichzeitig taggen.
+    Ist der Job pausiert, läuft nichts: nach dem Speichern still (quiet), «Jetzt taggen» wirft JobPaused (409)."""
+    if JOBS.paused("smarttags"):
+        if quiet:
+            return
+        raise jobmod.JobPaused("Dieser Job ist pausiert. Zuerst «Fortsetzen» wählen.")
     _stag_running.add(rid)
     _stag_only.add(rid)
-    JOBS.run_now("smarttags", "von Hand")
+    try:
+        JOBS.run_now("smarttags", "von Hand")
+    except jobmod.JobPaused:  # eben pausiert
+        _stag_running.discard(rid)
+        _stag_only.discard(rid)
+        if not quiet:
+            raise
 
 
 def defs_use_tags():
@@ -4671,9 +5186,12 @@ def job_smarttags():
             added += x.get("lastAdded") or 0
             det.append(f"{x['name']}: {x.get('lastCount') or 0} Treffer, {x.get('lastAdded') or 0} getaggt, "
                        f"{x.get('lastBlocked') or 0} neu gesperrt")
-    if added and defs_use_tags():  # Smart-Alben mit Baustein Tag gleich nachziehen (C5)
+    if added and defs_use_tags() and not JOBS.paused("sync"):  # Smart-Alben mit Baustein Tag gleich nachziehen (C5)
         running.update(sync_ids())
-        JOBS.run_now("sync", "Smart-Tags")
+        try:
+            JOBS.run_now("sync", "Smart-Tags")
+        except jobmod.JobPaused:  # zwischen Prüfung und Start pausiert
+            running.difference_update(sync_ids())
     paused = sum(1 for r in rules if not r.get("on", True))
     return {"summary": f"{len(todo)} Smart-Tags abgeglichen: {added} Fotos getaggt" + (f", {paused} aus" if paused and not only else ""),
             "errors": errs, "details": det}
@@ -4845,7 +5363,7 @@ def start_share_bulk(code, album_ids, opts):
 
 def unshare(link_id):
     """Link löschen – nicht die von Smart Albums und Übernahmen (sonst fiele die Übersicht des Codes weg
-    bzw. das Smart Album legte ihn wieder an; dafür „Code stilllegen“ oder das Smart Album bearbeiten)."""
+    bzw. das Smart Album legte ihn wieder an; dafür «Code stilllegen» oder das Smart Album bearbeiten)."""
     x = next((x for x in api("GET", "/shared-links") if x["id"] == link_id), None)
     if not x or (x.get("slug") or "") in link_owners():
         raise ValueError("Diesen Link kann man hier nicht entfernen")
@@ -5001,11 +5519,97 @@ def link_managed(x, owner=None, gal=None):
     return owner.get(x.get("slug") or "", "") or ("Öffentliche Galerie" if x["id"] in gal else "")
 
 
+ALBUM_COUNT_SECS = 3600  # Fotozahl pro Album: /albums höchstens stündlich (2 – 13 s bei 1000 Alben)
+
+
+def slim_link(x):
+    """Was Geteilte Links und Statistik von einem Immich-Link brauchen; ohne Passwort (nur ob es eines gibt)."""
+    album = x.get("album") or {}
+    out = {k: x.get(k) for k in ("id", "key", "slug", "type", "description", "expiresAt", "allowDownload", "showMetadata",
+                                 "createdAt", "albumId")}
+    out["password"] = bool(x.get("password"))
+    out["album"] = {k: album.get(k) for k in ("id", "albumName", "albumThumbnailAssetId", "assetCount")} if album else None
+    out["assets"] = [{"id": a.get("id"), "originalFileName": a.get("originalFileName")} for a in x.get("assets") or [] if isinstance(a, dict)]
+    return out
+
+
+def _age(iso):
+    try:
+        return time.time() - datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def immich_store_links(links):
+    """Ganze Linkliste aus Immich in den Speicher; Fotozahlen bleiben."""
+    with _link_dirty_lock:
+        _link_dirty["ids"].clear()
+        _link_dirty["full"] = False
+    old = STORE.data("immich") or {}
+    STORE.put("immich", dict(old, links=[slim_link(x) for x in links]))
+
+
+def immich_collect(albums=False):
+    """Immich in den Speicher: alle Links, dazu die Fotozahlen der Alben höchstens stündlich (albums=True: sofort)."""
+    links = _immich_api("GET", "/shared-links")
+    old = STORE.data("immich") or {}
+    acount, acat = old.get("acount") or {}, old.get("acountAt") or ""
+    new_album = any(x.get("album") and x["album"].get("id") not in acount for x in links)  # neues Album: Zahl gleich holen
+    if any(x.get("album") for x in links) and (albums or new_album or _age(acat) > ALBUM_COUNT_SECS):
+        acount = {a["id"]: a.get("assetCount") or 0 for a in _immich_api("GET", "/albums")}
+        acat = storemod.now_iso()
+    with _link_dirty_lock:
+        _link_dirty["ids"].clear()
+        _link_dirty["full"] = False
+    STORE.put("immich", {"links": [slim_link(x) for x in links], "acount": acount, "acountAt": acat})
+    return len(links)
+
+
+def immich_data():
+    """(Links, Fotozahlen) aus dem Speicher. Seit dem letzten Stand geänderte Links holt es einzeln nach
+    (GET /shared-links/<id>), bei vielen Änderungen oder geänderten Alben die ganze Liste."""
+    if (STORE.data("immich") or {}).get("links") is None:
+        store_first()
+    with _link_dirty_lock:
+        ids, full = set(_link_dirty["ids"]), _link_dirty["full"]
+    if full or len(ids) > 40:
+        immich_collect()
+    elif ids:
+        got = {}
+        for lid in ids:
+            try:
+                got[lid] = slim_link(_immich_api("GET", f"/shared-links/{lid}"))
+            except ImmichError as e:
+                if is_not_found(e) or e.status in (400, 404):
+                    got[lid] = None
+                else:
+                    log(f"Speicher: Link {lid} nicht nachgeführt: {e}")
+        d = STORE.data("immich") or {}
+        known = d.get("acount") or {}
+        counts = {}
+        for x in got.values():  # neues Album: Fotozahl gleich holen statt bis zur nächsten Stunde 0 zu zeigen
+            aid = (x or {}).get("album") and x["album"].get("id")
+            if aid and aid not in known and aid not in counts:
+                try:
+                    counts[aid] = (_immich_api("GET", f"/albums/{aid}?withoutAssets=true") or {}).get("assetCount") or 0
+                except ImmichError:
+                    pass
+
+        def apply(d):
+            links = [x for x in d.get("links") or [] if x.get("id") not in got] + [x for x in got.values() if x]
+            return dict(d, links=links, acount=dict(d.get("acount") or {}, **counts))
+        STORE.update("immich", apply)
+        with _link_dirty_lock:
+            _link_dirty["ids"] -= set(got)
+    d = STORE.data("immich") or {}
+    return d.get("links") or [], d.get("acount") or {}
+
+
 def immich_links(views, codes, names, now):
-    """Quelle «Immich»: alle Links in Immich, auch die für einzelne Fotos (INDIVIDUAL)."""
-    links, owner, rows, pend, offs = api("GET", "/shared-links"), link_owners(), [], load_valid(), load_off()
+    """Quelle «Immich»: alle Links in Immich, auch die für einzelne Fotos (INDIVIDUAL). Liest den Speicher."""
+    links, acount = immich_data()
+    owner, rows, pend, offs = link_owners(), [], load_valid(), load_off()
     gal = {g.get("id") for g in GALLERY.config()["links"].values()}
-    acount = {a["id"]: a.get("assetCount") or 0 for a in api("GET", "/albums")} if any(x.get("album") for x in links) else {}
     for x in links:
         slug, typ = x.get("slug") or "", x.get("type") or "ALBUM"
         code = slug_code(slug, codes) if slug else ""
@@ -5046,11 +5650,11 @@ def immich_links(views, codes, names, now):
 # bekommen keine Aktionen, nur «Öffnen in …» über open/openLabel. IDs fremder Quellen haben die Form <quelle>:<id>.
 LINK_SOURCES = {"immich": {"label": "Immich", "collect": immich_links, "actions": {"expiry", "validfrom", "delete", "assign", "qr", "settings", "off"}}}
 
-# Fremde Quellen (docs/shares-api.md): die anderen Marken aus family.json, GET <url>/api/internal/shares mit
-# Authorization: Bearer SHARES_API_KEY. Nicht erreichbar, 401 oder 404 = Quelle ausgegraut, kein Fehler auf der Seite.
-FOREIGN_SOURCES = ("mosaik", "collage", "timelapse", "reels", "puzzle")  # Puzzle seit 1.0.126
-SHARES_API_KEY = os.environ.get("SHARES_API_KEY", "").strip()
-SHARES_ON = bool(SHARES_API_KEY and FAMILY_ON)  # fremde Links brauchen Schlüssel und family.json (Adressen der Marken)
+# Fremde Quellen: die anderen Marken aus family.json, GET <url>/api/internal/shares mit
+# Authorization: Bearer SMART_HUB_API_KEY. Nicht erreichbar, 401 oder 404 = Quelle ausgegraut, kein Fehler auf der Seite.
+FOREIGN_SOURCES = ("mosaik", "collage", "timelapse", "reels", "puzzle", "booklet", "duplicates", "fold-image")  # Puzzle seit 1.0.126, Booklet seit 1.0.181, Duplicates seit 1.0.215, Fold-Image seit 1.0.230
+SMART_HUB_API_KEY = hubmod.env_key(os.environ, "SMART_HUB_API_KEY")[0]  # Datenaustausch Smart-Hub ↔ Marken (Entscheid 161)
+SHARES_ON = bool(SMART_HUB_API_KEY and FAMILY_ON)  # fremde Links brauchen Schlüssel und family.json (Adressen der Marken)
 SHARES_TIMEOUT = 4
 SHARE_ID_RE = re.compile(r"[A-Za-z0-9._~-]{1,100}")
 
@@ -5063,7 +5667,7 @@ def fetch_brand(svc):
     """Antwort einer Marke ganz holen (shares, dazu works und storage für die Statistik, Entscheid 91);
     None, wenn die Quelle nicht antwortet oder keine Linkliste liefert."""
     req = urllib.request.Request(svc["url"] + "/api/internal/shares",
-                                 headers={"Authorization": f"Bearer {SHARES_API_KEY}", "Accept": "application/json"})
+                                 headers={"Authorization": f"Bearer {SMART_HUB_API_KEY}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=SHARES_TIMEOUT) as r:
             data = json.loads(r.read(4 * 1024 * 1024))
@@ -5081,7 +5685,7 @@ def fetch_shares(svc):
 def fetch_brands():
     """Alle anderen Marken aus family.json parallel holen: [(Dienst, Antwort oder None)] in der Reihenfolge der Datei.
     Massgebend ist die Familie (Befund 2, Roger 28.11.2026): jedes aktive Mitglied bekommt seinen Chip, auch ohne
-    SHARES_API_KEY; ohne Schlüssel wird nichts geholt und die Marke bleibt ausgegraut. Ohne FAMILY_ID: keine Marken."""
+    SMART_HUB_API_KEY; ohne Schlüssel wird nichts geholt und die Marke bleibt ausgegraut. Ohne FAMILY_ID: keine Marken."""
     svcs = [s for s in family.load_register(FAMILY.path) if s["id"] in FOREIGN_SOURCES] if FAMILY_ON else []
     if not SHARES_ON:
         return [(s, None) for s in svcs]
@@ -5297,8 +5901,42 @@ def foreign_row(key, label, x, views, now):
 
 
 def foreign_links(views, now):
-    """Links der anderen Marken, parallel geholt. Liefert (Zeilen, {Quelle: {label, ok}})."""
-    return foreign_rows(fetch_brands(), views, now)
+    """Links der anderen Marken aus dem Speicher. Liefert (Zeilen, {Quelle: {label, ok, at, stale}}); eine ausgefallene
+    Marke behält ihre Zeilen mit dem letzten guten Stand (stale)."""
+    got = brands_stored()
+    rows, state = foreign_rows([(s, d) for s, d, _ in got], views, now)
+    for s, d, m in got:
+        state[s["id"]] = store_src_state(s["name"], d, m)
+    return rows, state
+
+
+def store_src_state(label, data, meta, **extra):
+    """Zustand einer Quelle für Geteilte Links: ok = letzter Versuch gut; at = Zeitpunkt des Stands; stale = Zeilen vom
+    letzten guten Stand (Versuch fehlgeschlagen); ohne Stand: ok False, at leer."""
+    m = meta or {}
+    return dict({"label": label, "ok": bool(m.get("ok")) and data is not None, "at": m.get("at") or "",
+                 "stale": bool(m) and not m.get("ok") and data is not None}, **extra)
+
+
+def brands_stored():
+    """Die anderen Marken aus family.json mit ihrem gespeicherten Stand: [(Dienst, Antwort oder None, Meta oder None)]."""
+    svcs = [s for s in family.load_register(FAMILY.path) if s["id"] in FOREIGN_SOURCES] if FAMILY_ON else []
+    return [(s, STORE.data("brand:" + s["id"]), STORE.meta("brand:" + s["id"])) for s in svcs]
+
+
+def brand_store(svc, data):
+    """Antwort einer Marke in den Speicher (None = fehlgeschlagen, der alte Stand bleibt)."""
+    if data is not None:
+        STORE.put("brand:" + svc["id"], data)
+    else:
+        STORE.fail("brand:" + svc["id"])
+
+
+def brand_refresh(key):
+    """Nach einer Aktion: Stand einer Marke gleich neu holen, damit die Liste die Änderung zeigt."""
+    svc = next((x for x in family.load_register(FAMILY.path) if x["id"] == key), None) if FAMILY_ON else None
+    if svc and SHARES_ON:
+        brand_store(svc, fetch_brand(svc))
 
 
 def foreign_rows(brands, views, now):
@@ -5322,12 +5960,1412 @@ def foreign_rows(brands, views, now):
 
 # Statistik (Entscheide 86–93, docs/konzept-statistik.md): GET /api/stats liefert die Rohdaten aller Marken,
 # Zeitraum und Marken-Filter rechnet die Seite. Feste Reihenfolge der Marken = Reihenfolge der Farben (Entscheid 93).
-BRAND_LABELS = {"smart": "Smart-Album", "mosaik": "Mosaik", "collage": "Collage", "reels": "Reels", "timelapse": "Face-Timelapse", "puzzle": "Puzzle"}
+KIOSKS = hubmod.Kiosks(os.path.join(DATA_DIR, "kiosks.json"))  # Jobs-Hub: Collage- und Puzzle-Kioske mit eigenem SMART_HUB_KIOSK_API_KEY
+KIOSK_PROMO = family.Kiosks.from_env(log)  # Werbesatz (Entscheid 206): angehakte Kiosks nach /family-state/kiosks.json, ohne Schlüssel
+KIOSK_PROMO_ERR = ""
+
+
+def kiosk_promo_sync():
+    """Nach jeder Änderung im Register und beim Start; fällt nie, der Fehler steht in der Administration (Kioske)."""
+    global KIOSK_PROMO_ERR
+    try:
+        KIOSK_PROMO.write(KIOSKS.promo_rows())
+        KIOSK_PROMO_ERR = ""
+    except OSError as e:
+        KIOSK_PROMO_ERR = "Werbesatz nicht geschrieben: Ordner /family-state fehlt oder ist nicht beschreibbar. Die anderen Marken zeigen die Kiosks nicht."
+        log(f"Kioske: Werbesatz nicht geschrieben ({type(e).__name__})")
+HUB_CACHE = {}  # Jobs-Hub: letzte Sammlung {"at", "data"} für Startseite und Panel
+HUB_STREAKS = hubmod.Streaks()  # Fehlversuche der Marken-Quellen im Jobs-Kasten, nur im Speicher (1.0.170)
+
+# Drehscheibe Kontakte (Entscheid 207, contacts.py 1.0.1 mit hub=True): zentrales Adressbuch und Anfragen aller Marken.
+# Ablage CONTACTS_DIR (Vorgabe DATA_DIR/contacts), Marke CONTACTS_BRAND (Vorgabe smart). Schlüssel
+# SMART_HUB_API_KEY samt Name im Header, freiwillig ein eigener CONTACTS_KEY_<MARKE>; ohne antworten die internen Routen 401.
+CONTACT_BOOK = contactsmod.Book(os.environ.get("CONTACTS_DIR", "").strip() or os.path.join(DATA_DIR, "contacts"),
+                                os.environ.get("CONTACTS_BRAND", "").strip() or "smart", log=log)
+
+
+# Einstellung «Kontaktverwaltung synchronisieren»: pro Marke Ja/Nein und interne Adresse (Vorgabe CONTACTS_URL_<MARKE>),
+# nie die öffentliche aus family.json (NPM). Schlüssel bleiben im Stack. Mit dem gemeinsamen Schlüssel ist eine Marke erst
+# dabei, wenn sie hier eingeschaltet ist; mit eigenem Schlüssel gilt sie ohne Eintrag als eingeschaltet.
+def contact_members():
+    """Marken, für die der gemeinsame Schlüssel gilt: alle aus family.json ausser Smart."""
+    return [s["id"] for s in family.load_register(FAMILY.path) if s["id"] != CONTACT_BOOK.brand] if FAMILY_ON else []
+
+
+CONTACT_SYNC = contacthub.Sync(os.path.join(DATA_DIR, "contacts-sync.json"), contacthub.brand_urls(os.environ), log,
+                               default=lambda brand: brand in CONTACT_HUB.keys)
+CONTACT_HUB = contacthub.Hub(CONTACT_BOOK, contacthub.brand_keys(os.environ), CONTACT_SYNC.urls, log,
+                             enabled=CONTACT_SYNC.on, shared=SMART_HUB_API_KEY, members=contact_members)
+CONTACT_MAX_BODY = 65536
+
+
+def contact_wish_urls():
+    """Adresse pro Marke für die Wunscharten: die interne, sonst die aus family.json. Ohne SMART_HUB_API_KEY keine."""
+    if not SMART_HUB_API_KEY:
+        return {}
+    reg = family.load_register(FAMILY.path) if FAMILY_ON else []
+    return {**{s["id"]: s["url"] for s in reg if s.get("url")}, **CONTACT_SYNC.urls()}
+
+
+CONTACT_WISHES = contacthub.Wishes(
+    lambda url: hubmod.fetch_json(url, SMART_HUB_API_KEY, timeout=contacthub.TIMEOUT)[:2], contact_wish_urls)
+
+
+def contact_sync_view():
+    """Marken für die Einstellung: alle aus family.json ausser Smart, dazu jede mit Schlüssel. Ohne Schlüsselwerte."""
+    reg = [s for s in family.load_register(FAMILY.path) if s["id"] != CONTACT_BOOK.brand] if FAMILY_ON else []
+    public = {s["id"]: s.get("url") or "" for s in reg}
+    order = [s["id"] for s in reg] + sorted(b for b in CONTACT_HUB.keys if b not in public)
+    out = []
+    for b in order:
+        if not contacthub.NAME.match(b):
+            continue
+        key = bool(CONTACT_HUB.key(b))
+        out.append({"brand": b, "label": BRAND_LABELS.get(b, b), "key": key, "on": key and CONTACT_SYNC.on(b),
+                    "url": CONTACT_SYNC.url(b), "urlFrom": CONTACT_SYNC.url_from(b), "public": public.get(b, ""),
+                    "fetched": CONTACT_SYNC.fetched.get(b), "last": CONTACT_HUB.last.get(b)})
+    return out
+
+
+def contact_watch():
+    """Fristen (contacts.expire) stündlich; gab es Grabsteine, erfahren es die Marken. Beim Start ein Hinweis an alle:
+    vor dem Neustart verpasste sind nur im Speicher gemerkt."""
+    CONTACT_HUB.changed()
+    while True:
+        try:
+            r = CONTACT_BOOK.expire()
+            if r["expired"]:
+                log(f"contacts: {r['expired']} abgelaufen")
+                CONTACT_HUB.changed()
+        except Exception as e:  # der Faden darf nie sterben
+            log(f"contacts: Fristen fehlgeschlagen ({type(e).__name__})")
+        time.sleep(3600)
+
+BRAND_LABELS = {"smart": "Smart-Album", "mosaik": "Mosaik", "collage": "Collage", "reels": "Reels", "timelapse": "Face-Timelapse", "puzzle": "Puzzle", "booklet": "Booklet", "duplicates": "Duplicates", "fold-image": "Fold-Image"}
+
+KIOSK_WATCH = int(os.environ.get("KIOSK_WATCH_SEC") or 300)  # Wächter: Kioske alle 5 min abfragen (0 = aus, Tests)
+hubmod.KIOSK_DOWN_SECS = int(os.environ.get("KIOSK_DOWN_MIN") or 15) * 60  # ntfy erst nach 3 Fehlern in Folge und so lange (Tests: 0)
+KIOSK_STATS_FILE = os.path.join(DATA_DIR, "kiosk_stats.json")  # letzte gute Zahlen pro Kiosk (pausiert: bleiben in der Statistik)
+_kiosk_stats_lock = threading.Lock()
+
+
+def kiosk_record(kid, ok, code=0, version=""):
+    """Ergebnis eines Abrufs festhalten; beim Ausfall (3 Fehler in Folge, KIOSK_DOWN_MIN) und bei der Entwarnung ntfy."""
+    kiosk_event(kid, KIOSKS.record(kid, ok, code, version))
+
+
+def kiosk_event(kid, ev):
+    """Ausfall oder Entwarnung über den ntfy von Smart (JOBS.notify), einmal pro Ausfall."""
+    r = KIOSKS.get(kid) if ev else None
+    if not r:
+        return
+    name = r.get("name", "")
+    has = bool(JOBS.ntfy_url())
+    on = MON.settings()["down_kiosk"]  # Job Monitor D6: «Quelle nicht erreichbar» → Kioske (Vorgabe an)
+    if ev in ("down", "up"):
+        MON.outage("kiosk_" + kid, name, True, ev)
+    if ev == "down":
+        err = (r.get("lastErr") or {}).get("msg") or "nicht erreichbar"
+        mins = int((time.time() - (r.get("downSince") or time.time())) // 60)
+        if on:
+            JOBS.notify(f"{JOBS.brand}: Kiosk «{name}» nicht erreichbar",
+                        f"Seit {mins} min keine Antwort, {r.get('fails', 0)} Versuche in Folge. Letzter Fehler: {err}.", prio=4, tags=["warning"])
+        act(f"Kioske: «{name}» nicht erreichbar, " + ("Meldung ausgeschaltet" if not on else "Meldung verschickt" if has
+                                                     else "keine ntfy-Adresse für eine Meldung"))
+    elif ev == "up":
+        if on:
+            JOBS.notify(f"{JOBS.brand}: Kiosk «{name}» wieder erreichbar", "Der Kiosk antwortet wieder.", prio=2, tags=["white_check_mark"])
+        act(f"Kioske: «{name}» wieder erreichbar")
+
+
+def kiosk_watch():
+    """Hintergrund: alle KIOSK_WATCH Sekunden jeden nicht pausierten Kiosk abfragen (GET /api/internal/jobs)."""
+    while True:
+        time.sleep(KIOSK_WATCH)
+        try:
+            for r in hubmod.collect([s for s in KIOSKS.sources() if s["url"]]):
+                kid = r["src"][len("kiosk_"):]
+                kiosk_record(kid, r["ok"], r.get("code", 0), ((r.get("data") or {}).get("version") or ""))
+        except Exception as err:  # noqa: BLE001
+            log(f"Kioske: Wächter: {err}")
+
+
+def kiosk_stats_cache():
+    try:
+        with open(KIOSK_STATS_FILE, encoding="utf-8") as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def kiosk_stats_save(c):
+    tmp = KIOSK_STATS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(c, f, ensure_ascii=False)
+    os.replace(tmp, KIOSK_STATS_FILE)
+
+
+def kiosk_stats_drop(kid):
+    with _kiosk_stats_lock:
+        c = kiosk_stats_cache()
+        if c.pop(kid, None) is not None:
+            kiosk_stats_save(c)
+    STORE.drop("kiosk:" + kid)
+    STORE.drop("proto:kiosk_" + kid)
+    PROTO.drop("kiosk_" + kid)
+
+
+def kiosks_stored():
+    """Alle Kioske mit dem letzten guten Stand aus kiosk_stats.json und dem Zustand des letzten Versuchs:
+    [(Quelle, Antwort oder None, Meta oder None)]. Pausierte Kioske: Meta None, ihre Zahlen bleiben."""
+    cache = kiosk_stats_cache()
+    return [(s, (cache.get(s["id"]) or {}).get("data"), None if s["paused"] else STORE.meta("kiosk:" + s["id"]))
+            for s in KIOSKS.sources(paused=True)]
+
+
+def kiosk_ok(s, data, meta):
+    return data is not None and (s["paused"] or bool(meta and meta["ok"]))
+
+
+def kiosk_detail(kid):
+    """GET /api/kiosks/<id>: Stammdaten, Verbindung, Verlauf; Jobs frisch vom Kiosk (pausiert: keine), Kurzstatistik
+    aus den letzten guten Zahlen. Nie der Schlüssel."""
+    src = next((s for s in KIOSKS.sources(paused=True) if s["id"] == kid), None)
+    if src is None:
+        raise KeyError(kid)
+    jobs = None
+    if not src["paused"] and src["url"]:
+        r = hubmod.collect([src])[0]
+        kiosk_record(kid, r["ok"], r.get("code", 0), ((r.get("data") or {}).get("version") or ""))
+        if r["ok"]:
+            jobs = [{"key": j.get("key"), "name": j.get("name"), "status": j.get("status")} for j in r["data"].get("jobs", [])]
+    c = kiosk_stats_cache().get(kid)
+    stats = None
+    if c and isinstance(c.get("data"), dict):
+        d = c["data"]
+        shares = [x for x in kiosk_links(d) or [] if kiosk_row("k", x, datetime.now(timezone.utc))]
+        st = d.get("storage") if isinstance(d.get("storage"), dict) else {}
+        stats = {"works": len(d.get("works") or []), "links": len(shares),
+                 "views": sum(stat_int(x.get("views")) or 0 for x in shares), "bytes": stat_int(st.get("bytes")) or 0, "at": c.get("at", "")}
+    pub = next(k for k in KIOSKS.public() if k["id"] == kid)
+    return {"kiosk": pub, "jobs": jobs, "stats": stats}
+
+
+HUB_TTL = 300  # Startseite: Sammlung höchstens alle 5 min neu holen; das offene Panel holt mit fresh=1 alle 30 s
+
+
+def hub_sources():
+    """Fremde Quellen des Jobs-Hubs (mit Schlüssel, nur im Server): Familie in Markenreihenfolge, jeder Kiosk nach
+    seiner Marke. Familienmitglieder ohne SMART_HUB_API_KEY erscheinen ohne Adresse (ausgegraut, «kein Schlüssel»)."""
+    fam = [s for s in family.load_register(FAMILY.path) if s["id"] in FOREIGN_SOURCES] if FAMILY_ON else []
+    out = [{"src": s["id"], "brand": s["id"], "label": BRAND_LABELS.get(s["id"], s["id"]),
+            "url": s["url"] if SHARES_ON else "", "key": SMART_HUB_API_KEY, "kiosk": False} for s in fam]
+    out += KIOSKS.sources()
+    order = list(BRAND_LABELS)
+    return sorted(out, key=lambda s: (order.index(s["brand"]) if s["brand"] in order else len(order), s["kiosk"]))
+
+
+PROTOCOL_LEVELS = ("info", "warn", "error")
+
+
+def protocol_entry(e, src):
+    """Ein Eintrag aus GET /api/internal/protocol (ME-Entscheid 04.12.2026) im Format von load_protocol, mit Quelle.
+    Pflicht: when, who, what; ohne when oder what fällt er weg."""
+    if not isinstance(e, dict):
+        return None
+    t = lambda k, n: e[k].strip()[:n] if isinstance(e.get(k), str) else ""  # noqa: E731
+    out = {"when": t("when", 40), "who": t("who", 80) or "System", "what": t("what", 500), "person": t("person", 80),
+           "level": e["level"] if e.get("level") in PROTOCOL_LEVELS else "info", "src": src}
+    return out if out["when"] and out["what"] else None
+
+
+def protocol_sources():
+    """Quellen des Protokolls: die des Jobs-Hubs und dazu Events (nur Protokoll, Entscheid 163); ohne Schlüssel ohne Adresse."""
+    ev = [{"src": "events", "brand": "events", "label": "Event Tesserae", "url": EVENTS_INTERNAL_URL if SMART_HUB_API_KEY else "",
+           "key": SMART_HUB_API_KEY, "kiosk": False}] if EVENTS_INTERNAL_URL else []
+    hs = hub_sources()
+    i = next((n + 1 for n, s in enumerate(hs) if s["src"] == "mosaik"), len(hs))  # Reihenfolge der Farbstufen: nach Mosaik (Entscheid 175)
+    return hs[:i] + ev + hs[i:]
+
+
+PROTO = storemod.Protocol(os.path.join(DATA_DIR, "store", "protocol.jsonl"))  # Protokolle der fremden Quellen, 90 Tage
+PROTOCOL_FETCH = 500  # pro Quelle und Lauf die letzten so vielen Einträge holen; Neues hängt PROTO an
+
+
+def job_protocol():
+    """Job «Protokoll sammeln»: jede Marke, jeder Kiosk und Events über GET /api/internal/protocol, parallel; neue Einträge
+    ins Archiv. 404 = liefert noch kein Protokoll (kein Fehler im Lauf)."""
+    srcs = [s for s in protocol_sources() if s["url"]]
+    res = protocol_fetch(srcs, PROTOCOL_FETCH)
+    new, bad = 0, []
+    for s in srcs:
+        code, rows = res.get(s["src"], (0, None))
+        if rows is None:
+            STORE.fail("proto:" + s["src"], code)
+            if code != 404:
+                bad.append(s["label"])
+        else:
+            new += PROTO.ingest(s["src"], rows)
+            STORE.put("proto:" + s["src"], None, code)
+    return {"summary": f"{new} neue Einträge aus {len(srcs) - len(bad)} von {len(srcs)} Quellen",
+            "errors": [f"Protokoll von «{x}» nicht lesbar" for x in bad]}
+
+
+def protocol_fetch(srcs, n):
+    res = {}
+    def run(s):
+        code, data, _, _ = hubmod.fetch_json(s["url"] + f"/api/internal/protocol?n={n}", s["key"])
+        rows = data.get("entries") if code == 200 and isinstance(data, dict) else None
+        res[s["src"]] = (code, [x for x in (protocol_entry(e, s["src"]) for e in rows[:1000]) if x] if isinstance(rows, list) else None)
+    threads = [threading.Thread(target=run, args=(s,), daemon=True) for s in srcs]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(hubmod.TIMEOUT + 1)
+    return res
+
+
+def protocol_all():
+    """GET /api/protocol/all: Smart direkt aus der Datei, alle anderen Quellen aus dem Archiv des Jobs «Protokoll sammeln».
+    Quellen: {src, label, brand, kiosk, ok, code, at, stale}; 404 = liefert noch nichts (Chip ausgegraut). Nie ein Schlüssel.
+    Events liefert Gäste nur als «Gast» (Entscheid 163); Smart reichert nichts an. Noch nie gesammelt: einmal live."""
+    allsrc = protocol_sources()
+    if any(s["url"] for s in allsrc) and not any(STORE.get("proto:" + s["src"]) for s in allsrc):
+        with _store_first_lock:
+            if not any(STORE.get("proto:" + s["src"]) for s in allsrc):
+                job_protocol()
+    known = {s["src"] for s in allsrc}
+    entries = [dict(e, level="info", src="smart") for e in load_protocol()]
+    entries += [e for e in PROTO.entries() if e.get("src") in known]
+    sources = [{"src": "smart", "label": BRAND_LABELS["smart"], "brand": "smart", "kiosk": False, "ok": True, "code": 200}]
+    for s in allsrc:
+        m = STORE.meta("proto:" + s["src"]) or {}
+        sources.append({"src": s["src"], "label": s["label"], "brand": s["brand"], "kiosk": s["kiosk"], "ok": bool(m.get("ok")),
+                        "code": m.get("code") if s["url"] else None, "at": m.get("at") or "",
+                        "stale": bool(m) and not m.get("ok") and bool(m.get("at"))})
+    entries.sort(key=lambda e: stat_sort_when(e["when"]), reverse=True)
+    return {"entries": entries, "sources": sources, "keep": PROTOCOL_KEEP, "store": store_state("protocol")}
+
+
+def stat_sort_when(v):
+    """Zeitpunkt zum Sortieren über Quellen hinweg (mit und ohne Zone); Unlesbares ganz nach hinten."""
+    t = parse_exp(v)
+    if t is None:
+        return 0.0
+    return (t if t.tzinfo else t.astimezone()).timestamp()
+
+
+def hub_source(src):
+    return next((s for s in hub_sources() if s["src"] == src and s["url"]), None)
+
+
+def hub_jobs(fresh=False):
+    """GET /api/hub/jobs: Smart (aus dem Speicher) und alle fremden Quellen; fremde aus dem Cache, wenn jünger als HUB_TTL."""
+    c = HUB_CACHE.get("jobs")
+    if fresh or not c or time.time() - c["t"] > HUB_TTL:
+        srcs = hub_sources()
+        res = {r["src"]: r for r in hubmod.collect([s for s in srcs if s["url"]])}
+        for s in srcs:
+            r = res.get(s["src"])
+            if r is not None:
+                code = r.pop("code", 0)
+                if s["kiosk"]:
+                    kiosk_record(s["id"], r["ok"], code, ((r.get("data") or {}).get("version") or ""))
+                else:
+                    before = HUB_STREAKS.get(s["src"])["status"]
+                    after = HUB_STREAKS.record(s["src"], r["ok"], code)["status"]
+                    if before != after:
+                        brand_event(s, "down" if after == "offline" else "up")
+        rows = [res.get(s["src"]) or {"src": s["src"], "brand": s["brand"], "label": s["label"], "kiosk": s["kiosk"], "ok": False,
+                                       "reason": "kein Schlüssel"} for s in srcs]
+        c = HUB_CACHE["jobs"] = {"t": time.time(), "at": datetime.now().isoformat(timespec="seconds"), "rows": rows}
+    me = {"src": "smart", "brand": "smart", "label": BRAND_LABELS["smart"], "kiosk": False, "ok": True, "self": True, "data": jobs_internal()}
+    # Kiosk-Status nur aus dem Register (Schwelle wie der Alarm), der Jobs-Kasten rechnet nicht selbst
+    # Marken-Quellen mit derselben Schwelle aus HUB_STREAKS (nur im Speicher, 1.0.170); ohne Adresse kein Status
+    reg = {k["id"]: k for k in KIOSKS.public()}
+    urls = {s["src"] for s in hub_sources() if s["url"] and not s["kiosk"]}
+    rows = [dict(r, status=reg[kid]["status"], lastErr=reg[kid]["lastErr"]) if r.get("kiosk") and (kid := r["src"][len("kiosk_"):]) in reg
+            else dict(r, **HUB_STREAKS.get(r["src"])) if not r.get("kiosk") and r["src"] in urls
+            else r for r in c["rows"]]
+    return {"at": c["at"], "sources": [me] + rows}
+
+
+def hub_name(src, key, queue=False):
+    """Job- oder Auftragsname aus der letzten Sammlung (fürs Protokoll), sonst der Schlüssel."""
+    row = next((r for r in (HUB_CACHE.get("jobs") or {}).get("rows", []) if r["src"] == src and r.get("ok")), None)
+    qd = ((row or {}).get("data") or {}).get("queue") or {}
+    items = (qd.get("items", []) + qd.get("recent", [])) if queue else ((row or {}).get("data") or {}).get("jobs", [])  # recent: Wiederholen
+    return next(((x.get("title") if queue else x.get("name")) for x in items if x.get("id" if queue else "key") == key), None) or key
+
+
+# ------------------------------------------------------------- Job Monitor (Konzept Jobs-Hub 9.8, Entscheide 164–174)
+MON = monmod.Store(DATA_DIR)  # Verlauf hub-runs.jsonl (90 Tage) und monitor.json (Schalter, Ausfälle, Ansicht-Token als Hash)
+MON_TTL = HUB_TTL
+MONITOR_SWITCHES = {"down_kiosk": "Kiosk nicht erreichbar", "down_brand": "Marke nicht erreichbar", "hang": "Job hängt",
+                    "late": "Job überfällig", "report": "Tagesbericht"}
+
+
+def brand_event(s, ev):
+    """Marke nicht erreichbar oder wieder da (Schwelle wie Kioske): Ausfall-Log, Protokoll; Meldung nur mit Schalter
+    «Quelle nicht erreichbar → Marken» (Vorgabe aus, D6)."""
+    MON.outage(s["src"], s["label"], False, ev)
+    on = MON.settings()["down_brand"]
+    if ev == "down":
+        if on:
+            JOBS.notify(f"{JOBS.brand}: «{s['label']}» nicht erreichbar", "Die Marke antwortet dem Jobs-Hub nicht mehr.", prio=4, tags=["warning"])
+        act(f"Jobs-Hub: «{s['label']}» nicht erreichbar" + (", Meldung verschickt" if on and JOBS.ntfy_url() else ""))
+    else:
+        if on:
+            JOBS.notify(f"{JOBS.brand}: «{s['label']}» wieder erreichbar", "Die Marke antwortet wieder.", prio=2, tags=["white_check_mark"])
+        act(f"Jobs-Hub: «{s['label']}» wieder erreichbar")
+
+
+def events_source():
+    return next((s for s in protocol_sources() if s["src"] == "events" and s["url"]), None)
+
+
+def events_jobs(fresh=False):
+    """Events im Monitor: nur lesen (kein Pausieren, kein Wiederholen), darum ohne Aktionen. Liefert eine Zeile oder None."""
+    if not EVENTS_INTERNAL_URL:
+        return None
+    c = HUB_CACHE.get("events")
+    if fresh or not c or time.time() - c["t"] > MON_TTL:
+        s = events_source()
+        if s:
+            r = hubmod.collect([s])[0]
+            code = r.pop("code", 0)
+            if code != 404:
+                before = HUB_STREAKS.get("events")["status"]
+                after = HUB_STREAKS.record("events", r["ok"], code)["status"]
+                if before != after:
+                    brand_event({"src": "events", "label": "Event Tesserae"}, "down" if after == "offline" else "up")
+        else:
+            r = {"src": "events", "brand": "events", "label": "Event Tesserae", "kiosk": False, "ok": False, "reason": "kein Schlüssel"}
+        if r.get("ok"):
+            d = r["data"]
+            for j in d.get("jobs") or []:
+                j["actions"] = []
+            q = d.get("queue")
+            if isinstance(q, dict):
+                for it in (q.get("items") or []) + (q.get("recent") or []):
+                    it["actions"] = []
+        c = HUB_CACHE["events"] = {"t": time.time(), "row": r}
+    r = c["row"]
+    return dict(r, **HUB_STREAKS.get("events")) if r.get("ok") or r.get("reason") != "kein Schlüssel" else r
+
+
+def monitor_sources(fresh=False):
+    """Alle Quellen des Monitors: Smart, Marken, Kioske (hub_jobs) und Events (nur lesen)."""
+    srcs = hub_jobs(fresh)["sources"]
+    ev = events_jobs(fresh)
+    return srcs + ([ev] if ev else [])
+
+
+def monitor_url():
+    """Adresse der Monitor-Seite für den Klick in der Meldung (Familien-Register), sonst leer."""
+    try:
+        base = next((s["url"] for s in family.load_register(FAMILY.path) if s["id"] == "smart"), "") if FAMILY_ON else ""
+    except Exception:  # noqa: BLE001
+        base = ""
+    return base.rstrip("/") + "/monitor" if base else ""
+
+
+def monitor_send(title, message, prio=4, tags=("warning",)):
+    return monmod.send_ntfy(JOBS.ntfy_url(), JOBS.token, title, message, prio, tags, click=monitor_url())
+
+
+def job_history():
+    """Verlauf sammeln: Läufe aller Quellen seit dem letzten Stand (since; alter Stand ohne since: die letzten 100),
+    fertige Aufträge aus queue.recent; dann Alarme «Job hängt» und «Job überfällig» (Schalter, einmal pro Ereignis)."""
+    now = time.time()
+    srcs = monitor_sources(fresh=True)
+    targets = [s for s in hub_sources() if s["url"]]
+    ev = events_source()
+    if ev:
+        targets.append(ev)
+    reach = {s["src"] for s in srcs if s.get("ok")}
+    targets = [s for s in targets if s["src"] in reach]
+
+    def pull(s):
+        cur = MON.cursor(s["src"])
+        code, data = hubmod.runs(s, "", 1000 if cur else 100, since=cur)
+        if code == 400 and cur:  # kennt since noch nicht
+            code, data = hubmod.runs(s, "", 100)
+        return s["src"], (data.get("runs") if code == 200 else None)
+
+    new, failed = 0, []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        for src, runs in ex.map(pull, targets):
+            if runs is None:
+                failed.append(src)
+            else:
+                new += MON.ingest(src, runs, None, now)
+    cur = MON.cursor("smart")
+    new += MON.ingest("smart", JOBS.history("", 1000, since=cur)["runs"] if cur else JOBS.history("", 100)["runs"], None, now)
+    for s in srcs:
+        rec = ((s.get("data") or {}).get("queue") or {}).get("recent") if s.get("ok") else None
+        if rec:
+            new += MON.ingest(s["src"], None, rec, now)
+    MON.prune(now)
+    probs = monmod.problems(srcs, MON.since(now - 7 * 86400), now)
+    sent = 0
+    for kind, whats, word in (("hang", ("hang",), "hängt"), ("late", ("late", "behind"), "überfällig")):
+        hits = {f"{p['src']}/{p['job']}": p for p in probs if p["what"] in whats and p["src"] != "smart"}  # Smart meldet selbst (jobs.py)
+        for k, p in hits.items():
+            if MON.alert_once(kind, k, now):
+                ok, _ = monitor_send(f"{JOBS.brand}: {p['label']} · {p['name']} {word}", p["text"])
+                sent += ok
+        MON.alert_clear(kind, set(hits))
+    labels = {s["src"]: s["label"] for s in srcs}
+    out = f"{new} neue Einträge aus {len(targets) + 1 - len(failed)} Quellen" + (f", {sent} Meldungen" if sent else "")
+    return {"summary": out, "errors": [f"Verlauf von «{labels.get(x, x)}» nicht lesbar" for x in failed]}
+
+
+def monitor_names(srcs):
+    return {(s["src"], j.get("key")): j.get("name") or j.get("key") for s in srcs if s.get("ok") for j in (s.get("data") or {}).get("jobs") or []}
+
+
+def job_report():
+    """Tagesbericht: nur mit Befund eine Meldung (Klick öffnet /monitor), sonst nichts."""
+    now = time.time()
+    srcs = monitor_sources(fresh=True)
+    rows = MON.since(now - 7 * 86400)
+    probs = monmod.problems(srcs, rows, now)
+    r = monmod.report(probs, rows, MON.outages(now - 86400), {s["src"]: s["label"] for s in srcs}, monitor_names(srcs), JOBS.brand, now)
+    if not r:
+        return {"summary": "keine Probleme, nichts gesendet", "errors": []}
+    if not MON.settings()["report"]:
+        return {"summary": r["title"] + ", Tagesbericht ausgeschaltet", "errors": []}
+    ok, err = monitor_send(r["title"], r["message"], r["prio"], r["tags"])
+    return {"summary": r["title"] + (", gesendet" if ok else ""), "errors": [] if ok else [err]}
+
+
+JOBS.add("history", "Verlauf sammeln", "Holt die Läufe und Aufträge aller Marken, Kioske und von Events für den Job Monitor "
+         "(90 Tage) und meldet hängende oder überfällige Jobs, wenn eingeschaltet.", job_history, switch=False)
+JOBS.cfg["every"].setdefault("history", int(os.environ.get("MONITOR_HISTORY_MIN", "15") or 0))  # Tests: 0 = nur von Hand
+JOBS.add("report", "Tagesbericht", "Schickt einmal am Tag eine Meldung mit den Problemen der letzten 24 Stunden. "
+         "Ohne Probleme geht nichts hinaus.", job_report, at="07:00", switch=False)
+
+
+def monitor_state():
+    """GET /api/monitor: alles für die Monitor-Seite. Nie ein Schlüssel; die Ansicht nur als an/aus."""
+    now = time.time()
+    srcs = monitor_sources()
+    rows = MON.since(now - 30 * 86400)
+    probs = monmod.problems(srcs, rows, now)
+    reg = {k["id"]: k for k in KIOSKS.public()}
+    about = []
+    for s in srcs:
+        d = s.get("data") or {}
+        k = reg.get(s["src"][len("kiosk_"):]) if s.get("kiosk") else None
+        about.append({"src": s["src"], "label": s["label"], "kiosk": bool(s.get("kiosk")), "version": d.get("version") or (k or {}).get("version"),
+                      "instance": d.get("instance"), "api": d.get("api"), "lastOk": (k or {}).get("lastOk"), "adminUrl": (k or {}).get("adminUrl")})
+    jobs = [j for s in srcs if s.get("ok") for j in (s.get("data") or {}).get("jobs") or []]
+    return {"at": monmod.iso(now), "summary": {"sources": len(srcs), "reachable": sum(1 for s in srcs if s.get("ok")), "jobs": len(jobs),
+                                               "running": sum(1 for j in jobs if j.get("running")), "problems": len(probs),
+                                               "severe": sum(1 for p in probs if p["severe"])},
+            "sources": srcs, "problems": probs, "names": [[a, b, n] for (a, b), n in monitor_names(srcs).items()],
+            "metrics": {"7": monmod.metrics(rows, now, 7), "30": monmod.metrics(rows, now, 30)}, "timeline": monmod.timeline(rows, now, 7),
+            "outages": MON.outages(now - 30 * 86400), "about": about, "settings": MON.settings(), "view": MON.view(),
+            "report": {"at": JOBS.at("report"), "paused": JOBS.paused("report")}}
+
+
+def monitor_view_data():
+    """Daten der Nur-Lese-Ansicht (Wand, D2): ohne Namen von Kiosken, Titeln, Fehlertexten und Aktionen."""
+    srcs = monitor_sources()
+    now = time.time()
+    return monmod.anonymize(srcs, monmod.problems(srcs, MON.since(now - 7 * 86400), now), BRAND_LABELS, now)
+
+
+# ------------------------------------------------------------- ZIP-Downloads (1.0.183)
+ZIP_MAX_GB = float(os.environ.get("ZIP_MAX_GB", "20") or 20)  # pro ZIP
+ZIP_TOTAL_GB = float(os.environ.get("ZIP_TOTAL_GB", "100") or 100)  # alle ZIPs zusammen
+ZIP_PREVIEW_EST = 600 * 1024  # geschätzte Grösse einer Vorschau (Immich preview, ~1440 px)
+ZIP_COOKIE_SEC = 3600
+
+
+def zip_fetch(item, content):
+    """Datenstrom eines Fotos für zipdl: Original oder Immich-Vorschau. Filme in «Vorschau» überspringen."""
+    aid = check_id(item.get("asset") or "")
+    meta = api("GET", f"/assets/{aid}")
+    day = item.get("day") or (meta.get("localDateTime") or meta.get("fileCreatedAt") or "")[:10]
+    if content == "preview":
+        if meta.get("type") == "VIDEO":
+            raise ValueError("Film (nur bei Originalen dabei)")
+        path, size = f"/assets/{aid}/thumbnail?size=preview", None
+    else:
+        path, size = f"/assets/{aid}/original", (meta.get("exifInfo") or {}).get("fileSizeInByte")
+    req = urllib.request.Request(IMMICH_URL + "/api" + path)
+    req.add_header("x-api-key", API_KEY)
+    try:
+        r = urllib.request.urlopen(req, timeout=300)
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"HTTP {e.code}") from None
+    if content == "preview":
+        ct = r.headers.get("Content-Type") or ""
+        ext = ".webp" if "webp" in ct else ".jpg"
+    else:
+        ext = os.path.splitext(meta.get("originalFileName") or "")[1].lower()[:10] or ".bin"
+        size = size or int(r.headers.get("Content-Length") or 0) or None
+    return r, ext, day, size
+
+
+ZIPS = zipdl.Store(DATA_DIR, zip_fetch, log, ZIP_MAX_GB, ZIP_TOTAL_GB)
+
+
+def zip_selection(b):
+    """Fotos für ein ZIP: aus der Suche (rule, archived, exclude wie «Album aus Suche») oder als Liste ids.
+    Ohne Fotos mit Tag «nicht-öffentlich». Gibt (Einträge, ausgelassene privat) zurück, nach Tag aufsteigend."""
+    if isinstance(b.get("ids"), list):
+        ids = list(dict.fromkeys(check_id(x) for x in b["ids"]))
+        days = {}
+    else:
+        _, _, order, days = search_hits(b, fresh=True)
+        exclude = clean_exclude(b.get("exclude"))
+        ids = [i for i in order if i not in exclude]
+    if not ids:
+        raise ValueError("Keine Fotos gewählt")
+    if len(ids) > SEARCH_LIMIT:
+        raise ValueError(f"Höchstens {SEARCH_LIMIT:,} Fotos auf einmal – Suche eingrenzen".replace(",", "'"))
+    tag = GALLERY.private_tag()
+    priv = search_ids({"tagIds": {"any": tag}, "visibility": {"in": ["timeline", "archive"]}}) if tag else set()
+    keep = [i for i in ids if i not in priv]
+    if not keep:
+        raise ValueError("Alle gewählten Fotos haben den Tag «nicht-öffentlich»")
+    items = sorted(({"asset": i, "day": days.get(i, "")} for i in keep), key=lambda x: x["day"] or "9999")
+    return items, len(ids) - len(keep)
+
+
+def zip_estimate(items, content):
+    if content == "preview":
+        return len(items) * ZIP_PREVIEW_EST
+    total = 0
+    for c in chunks([x["asset"] for x in items], 1000):
+        try:
+            total += int((api("POST", "/download/info", {"assetIds": c}) or {}).get("totalSize") or 0)
+        except ImmichError as e:  # Schätzung ist nur ein Vorab-Check; der Bau prüft die Grenze nochmals
+            log(f"ZIP: Grösse schätzen: {e}"[:300])
+            return 0
+    return total
+
+
+def zip_check(b):
+    """Vorab für das Panel: Anzahl, ausgelassene, geschätzte Grösse, Grenzen, Passwort-Vorschlag."""
+    content = "preview" if b.get("content") == "preview" else "original"
+    items, priv = zip_selection(b)
+    est = zip_estimate(items, content)
+    err = ""
+    try:
+        ZIPS.check_space(est)
+    except ValueError as e:
+        err = str(e)
+    return {"count": len(items), "private": priv, "estimate": est, "error": err, "usage": ZIPS.usage(),
+            "password": zipdl.suggest_password()}
+
+
+def zip_create(b):
+    content = "preview" if b.get("content") == "preview" else "original"
+    items, priv = zip_selection(b)
+    try:
+        days = int(b.get("days") or 7)
+    except (TypeError, ValueError):
+        raise ValueError("Ablauf: 1, 7 oder 30 Tage") from None
+    rule = {"rule": b.get("rule"), "archived": bool(b.get("archived"))} if not isinstance(b.get("ids"), list) else None
+    rec = ZIPS.create(b.get("title"), items, content, bool(b.get("strip")), days, b.get("password"), actor(),
+                      zip_estimate(items, content), extra={"rule": rule, "private": priv})
+    act(f"ZIP-Download «{rec['title']}» erstellt: {rec['count']} Fotos, "
+        f"{'Vorschau' if content == 'preview' else 'Originale'}{', ohne Ort' if rec['strip'] else ''}, gültig bis {rec['day']}"
+        + (f", {priv} nicht-öffentliche ausgelassen" if priv else ""))
+    return {"zip": rec, "url": zip_url(rec)}
+
+
+def zip_url(rec):
+    return f"{SHARE_URL}/og/zip/{rec['token']}"
+
+
+def zip_list():
+    rows, views = ZIPS.rows(), load_views()
+    for r in rows:
+        v = views.get("zip:" + r["id"]) or {}  # Aufrufe der Download-Seite (1.0.206, Liste wie Geteilte Links)
+        r["url"], r["views"], r["lastView"] = zip_url(r), v.get("views", 0), v.get("last", "")
+    return {"zips": rows, "usage": ZIPS.usage(), "today": local_today()}
+
+
+def zip_update(zid, b):
+    if b.get("extend") is not None:
+        try:
+            days = int(b.get("extend"))
+        except (TypeError, ValueError):
+            raise ValueError("Verlängern: 7 oder 30 Tage") from None
+        rec = ZIPS.extend(zid, days)
+        act(f"ZIP-Download «{rec['title']}» um {days} Tage verlängert, gültig bis {rec['day']}")
+        return {"zip": rec}
+    if b.get("password") is not None:  # neues Passwort (Roger 1.0.203): alte Freischaltungen gelten nicht mehr
+        rec = ZIPS.set_password(zid, b.get("password"))
+        act(f"ZIP-Download «{rec['title']}»: Passwort geändert")
+        return {"zip": rec}
+    if isinstance(b.get("off"), bool):  # deaktivieren / aktivieren (Roger 1.0.203): Datei und Ablauf bleiben
+        rec = ZIPS.set_off(zid, b["off"])
+        act(f"ZIP-Download «{rec['title']}» {'deaktiviert' if b['off'] else 'wieder aktiviert'}")
+        return {"zip": rec}
+    raise ValueError("Nichts zu ändern")
+
+
+def zip_delete(zid):
+    rec = ZIPS.delete(zid)
+    act(f"ZIP-Download «{rec['title']}» gelöscht")
+    return {"ok": True}
+
+
+def job_zipclean():
+    return ZIPS.cleanup()
+
+
+def zip_cookie(rec):
+    """Cookie nach richtigem Passwort (1 h, nur für diesen ZIP-Pfad); ändert sich nichts am Passwort, bleibt er gültig."""
+    return "zp" + rec["token"][:8], hmac.new(ov_secret(), ("zip\0" + rec["token"] + "\0" + rec["pwHash"]).encode(),
+                                             hashlib.sha256).hexdigest()[:40]
+
+
+ZIP_EN = {"Fotos zum Herunterladen": "Photos to download", "Fotos": "photos", "gültig bis": "valid until",
+          "Herunterladen": "Download", "Passwort": "Password", "Öffnen": "Open", "Passwort falsch.": "Wrong password.",
+          "Nicht mehr verfügbar": "No longer available",
+          "Dieser Download ist abgelaufen oder wurde gelöscht.": "This download has expired or was deleted.",
+          "Diese Seite ist mit einem Passwort geschützt.": "This page is protected by a password.",
+          "Der Download kann je nach Grösse einige Minuten dauern.": "Depending on its size, the download may take a few minutes.",
+          "Gültig bis": "Valid until", "Dieser Download ist abgelaufen.": "This download has expired.",
+          "Der Download startet automatisch.": "The download starts automatically.",
+          "Falls nicht, kannst du ihn über diesen Link anstossen:": "If it does not, you can start it with this link:",
+          "Nicht aktiv": "Not active", "Dieser Download ist zurzeit nicht aktiv.": "This download is currently not active."}
+
+
+def zip_text(s, lang):
+    return ZIP_EN.get(s, s) if lang == "en" else s
+
+
+def zip_size(n):
+    return f"{n / zipdl.GB:.1f} GB" if n >= zipdl.GB else f"{max(1, round(n / 1024 / 1024))} MB"
+
+
+ZIP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'"
+           + (f"; script-src {UMAMI_ORIGIN} {csp_hash(HP_UMAMI_JS)}; connect-src {UMAMI_ORIGIN}" if UMAMI_LINKS else ""))
+
+
+def zip_html(lang, title, body, head=""):
+    return card_html(lang, title, body, head + umami_tags(UMAMI_LINKS, "/link/zip", inline=True))
+
+
+def zip_page(rec, lang, unlocked, err=False, start=False):
+    """Öffentliche ZIP-Seite: Titel, «n Fotos · x MB», «Gültig bis …», Passwortfeld und Hauptknopf «Herunterladen»;
+    mit gültigem Cookie nur noch der Knopf. start (gleich nach dem Passwort): Download startet von selbst
+    (meta refresh, kein Skript nötig), daneben der Link zum Anstossen."""
+    t = lambda s: zip_text(s, lang)  # noqa: E731
+    day = rec["day"]
+    if lang != "en":
+        day = ".".join(reversed(day.split("-")))
+    n = max(0, rec["count"] - (rec.get("skipped") or 0))
+    info = f'<p>{n} {t("Fotos")} · {zip_size(rec.get("size") or 0)}<br>{t("Gültig bis")} {day}</p>'
+    dl = f'/og/zip/{rec["token"]}/dl'
+    if unlocked and start:
+        body = (info + f'<p>{t("Der Download startet automatisch.")}<br>{t("Falls nicht, kannst du ihn über diesen Link anstossen:")}</p>'
+                f'<p><a class="btn" href="{dl}">{t("Herunterladen")}</a></p>'
+                f'<p class="hint">{t("Der Download kann je nach Grösse einige Minuten dauern.")}</p>')
+        return zip_html(lang, html.escape(rec["title"]), body, f'<meta http-equiv="refresh" content="1;url={dl}">')
+    if unlocked:
+        body = (info + f'<p><a class="btn" href="{dl}">{t("Herunterladen")}</a></p>'
+                f'<p class="hint">{t("Der Download kann je nach Grösse einige Minuten dauern.")}</p>')
+    else:
+        e = f'<p class="err">{t("Passwort falsch.")}</p>' if err else ""
+        body = info + (f'{e}<form method="post">'
+                       f'<p><input type="password" name="pw" autocomplete="current-password" required autofocus aria-label="{t("Passwort")}" '
+                       f'placeholder="{t("Passwort")}"></p><p><button class="btn">{t("Herunterladen")}</button></p></form>')
+    return zip_html(lang, html.escape(rec["title"]), body)
+
+
+def zip_gone_page(lang, expired=False, off=False):
+    if off:
+        return zip_html(lang, zip_text("Nicht aktiv", lang), f'<p>{zip_text("Dieser Download ist zurzeit nicht aktiv.", lang)}</p>')
+    msg = "Dieser Download ist abgelaufen." if expired else "Dieser Download ist abgelaufen oder wurde gelöscht."
+    return zip_html(lang, zip_text("Nicht mehr verfügbar", lang), f'<p>{zip_text(msg, lang)}</p>')
+
+
+JOBS.add("zipclean", "ZIP-Downloads aufräumen", "Löscht abgelaufene ZIP-Downloads samt Datei und entfernt verwaiste Dateien "
+         "im ZIP-Ordner. Abgelaufene bleiben 30 Tage in der Liste.", job_zipclean)
+JOBS.cfg["every"].setdefault("zipclean", 60)
+
+
+# ------------------------------------------------------------- Upload-Bereiche (Gäste laden hoch)
+UPLOAD_TOTAL_GB = float(os.environ.get("UPLOAD_TOTAL_GB", "100") or 100)  # alle Upload-Bereiche zusammen
+# Ziel «Ordner»: Importpfad in Immich = Pfad im Container (beschreibbar gemountet), z.B. «/mnt/my_pictures=/library».
+# Leer = Ziel «Ordner» nicht eingerichtet (nur Immich-Album)
+UPLOAD_FOLDER_MAP = os.environ.get("UPLOAD_FOLDER_MAP", "").strip()
+UP_COOKIE_SEC = 12 * 3600
+UP_DEV_SEC = 400 * 86400  # Geräteschlüssel der Gästevorschau (Browser kappen bei 400 Tagen)
+UPLOADS = upmod.Store(DATA_DIR, log, UPLOAD_TOTAL_GB)
+_up_task = {"cur": None, "recent": []}  # Übernehmen läuft im Hintergrund, einer nach dem anderen
+_up_task_lock = threading.Lock()
+
+
+def up_accept(rec):
+    """accept fürs Dateifeld: ohne Filter die MIME-Gruppen, mit Filter die Endungen (iOS wandelt HEIC dann in JPG)."""
+    if not rec.get("types"):
+        return "image/*,video/*" if rec.get("video") else "image/*"
+    return ",".join(upmod.allowed_ext(rec))
+
+
+def up_types_hint(rec, t):
+    if not rec.get("types"):
+        return ""
+    names = [x.upper() for x in rec["types"] if rec.get("video") or upmod.TYPES[x][0] not in upmod.VIDEO_EXT]
+    return " · " + t("erlaubt:") + " " + html.escape(", ".join(names))
+
+
+def up_url(rec):
+    return f"{SHARE_URL}/og/up/{rec['token']}"
+
+
+def up_folder_map():
+    """(Immich-Präfix, Container-Präfix) oder None."""
+    imm, _, ctr = UPLOAD_FOLDER_MAP.partition("=")
+    imm, ctr = imm.strip().rstrip("/"), ctr.strip().rstrip("/")
+    if not imm.startswith("/") or not ctr.startswith("/") or not os.path.isdir(ctr):
+        return None
+    return imm, ctr
+
+
+def up_list():
+    rows, views = UPLOADS.rows(), load_views()
+    for r in rows:
+        v = views.get("up:" + r["id"]) or {}
+        r["url"], r["views"], r["lastView"] = up_url(r), v.get("views", 0), v.get("last", "")
+    fm = up_folder_map()
+    return {"uploads": rows, "usage": UPLOADS.usage(), "today": local_today(), "folder": fm[0] if fm else "",
+            "task": up_task_state(), "password": zipdl.suggest_password()}
+
+
+def up_create(b):
+    rec = UPLOADS.create(b.get("title"), b.get("days") or 7, b.get("password") or "", b.get("video", True) is not False,
+                         b.get("maxMB") or 200, b.get("maxFiles") or 500, actor(), b.get("types"))
+    act(f"Upload-Bereich «{rec['title']}» erstellt: bis {rec['day']}, {'mit' if rec['pw'] else 'ohne'} Passwort, "
+        f"{'Fotos und Videos' if rec['video'] else 'nur Fotos'}, max. {rec['maxMB']} MB pro Datei, {rec['maxFiles']} Dateien"
+        + (f", nur {', '.join(rec['types'])}" if rec.get("types") else ""))
+    return {"upload": UPLOADS.view(rec), "url": up_url(rec)}
+
+
+def up_detail(aid):
+    d = UPLOADS.detail(aid)
+    v = load_views().get("up:" + aid) or {}
+    d["url"], d["views"], d["lastView"] = up_url(d), v.get("views", 0), v.get("last", "")
+    d["task"] = up_task_state(aid)
+    fm = up_folder_map()
+    d["folder"] = fm[0] if fm else ""
+    return d
+
+
+def up_update(aid, b):
+    if b.get("extend") is not None:
+        try:
+            days = int(b.get("extend"))
+        except (TypeError, ValueError):
+            raise ValueError("Verlängern: 1, 7 oder 30 Tage") from None
+        rec = UPLOADS.extend(aid, days)
+        act(f"Upload-Bereich «{rec['title']}» um {days} Tage verlängert, offen bis {rec['day']}")
+    elif b.get("password") is not None:
+        rec = UPLOADS.set_password(aid, b.get("password"))
+        act(f"Upload-Bereich «{rec['title']}»: " + ("Passwort geändert" if rec["pw"] else "Passwort entfernt"))
+    elif isinstance(b.get("off"), bool):
+        rec = UPLOADS.set_off(aid, b["off"])
+        act(f"Upload-Bereich «{rec['title']}» {'deaktiviert' if b['off'] else 'wieder aktiviert'}")
+    elif any(k in b for k in ("video", "maxMB", "maxFiles", "types")):
+        rec = UPLOADS.set_limits(aid, b.get("video"), b.get("maxMB"), b.get("maxFiles"), b.get("types"))
+        act(f"Upload-Bereich «{rec['title']}»: Grenzen geändert ({rec['maxMB']} MB, {rec['maxFiles']} Dateien, "
+            f"{'mit' if rec['video'] else 'ohne'} Videos, Dateitypen {', '.join(rec.get('types') or []) or 'alle'})")
+    else:
+        raise ValueError("Nichts zu ändern")
+    return {"upload": UPLOADS.view(rec)}
+
+
+def up_busy(aid):
+    with _up_task_lock:
+        return bool(_up_task.get("cur")) and _up_task["cur"].get("area") == aid
+
+
+def up_delete(aid):
+    if up_busy(aid):
+        raise ValueError("Übernehmen läuft noch – danach löschen")
+    rec = UPLOADS.delete(aid)
+    act(f"Upload-Bereich «{rec['title']}» ganz gelöscht ({len(rec.get('files') or [])} Dateien)")
+    return {"ok": True}
+
+
+def up_remove(aid, b):
+    ids = [x for x in b.get("ids") or [] if isinstance(x, str)]
+    if not ids:
+        raise ValueError("Keine Dateien gewählt")
+    if up_busy(aid):
+        raise ValueError("Übernehmen läuft noch")
+    title = UPLOADS.get(aid)["title"]
+    n = UPLOADS.remove_files(aid, ids)
+    act(f"Upload-Bereich «{title}»: {n} Dateien gelöscht")
+    return {"ok": True, "removed": n}
+
+
+def job_upclean():
+    return UPLOADS.cleanup()
+
+
+# -- Übernehmen
+def up_tag_name(rec, guest):
+    def clean(s):  # «/» würde eine weitere Tag-Ebene anlegen
+        return " ".join(str(s).replace("/", "-").split()) or "-"
+    return f"Upload/{clean(rec['title'])}/{clean(guest)}"
+
+
+def up_xmp(description, tags):
+    """Sidecar für den Ordner: Beschreibung und Tags, die Immich beim Scan liest."""
+    def e(s):
+        return html.escape(s, quote=False)
+    lis = "".join(f"<rdf:li>{e(t)}</rdf:li>" for t in tags)
+    desc = f'<dc:description><rdf:Alt><rdf:li xml:lang="x-default">{e(description)}</rdf:li></rdf:Alt></dc:description>' if description else ""
+    tl = f"<digiKam:TagsList><rdf:Seq>{lis}</rdf:Seq></digiKam:TagsList>" if tags else ""
+    return ('<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>\n<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:digiKam="http://www.digikam.org/ns/1.0/">'
+            f'{desc}{tl}</rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end="w"?>\n')
+
+
+def immich_upload(path, f):
+    """Datei als Asset nach Immich (multipart, gestreamt). Gibt (Asset-ID, «created»|«duplicate») zurück."""
+    b = "----smart" + secrets.token_hex(12)
+    when = f.get("modified") or f.get("at") or datetime.now(timezone.utc).isoformat()
+    fields = {"deviceAssetId": f"smart-upload-{f['id']}", "deviceId": "immich-smart-albums", "fileCreatedAt": when,
+              "fileModifiedAt": when, "filename": f["name"]}
+    fname = f["name"].replace('"', "'").replace("\r", " ").replace("\n", " ")
+    pre = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items())
+    pre += (f'--{b}\r\nContent-Disposition: form-data; name="assetData"; filename="{fname}"\r\n'
+            f'Content-Type: {upmod.MIME.get(f["ext"], "application/octet-stream")}\r\n\r\n')
+    pre, post = pre.encode(), f"\r\n--{b}--\r\n".encode()
+    size = len(pre) + os.path.getsize(path) + len(post)
+    with open(path, "rb") as fh:
+        def body():
+            yield pre
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+            yield post
+        req = urllib.request.Request(IMMICH_URL + "/api/assets", data=body(), method="POST")
+        req.add_header("x-api-key", API_KEY)
+        req.add_header("Accept", "application/json")
+        req.add_header("Content-Type", f"multipart/form-data; boundary={b}")
+        req.add_header("Content-Length", str(size))
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                res = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            msg = e.read()[:300].decode("utf-8", "replace")
+            if e.code in (401, 403):
+                msg = "Der API-Key darf nicht hochladen (Recht asset.upload)"
+            raise ImmichError(msg, e.code) from None
+    return res["id"], res.get("status") or "created"
+
+
+def up_task_state(aid=None):
+    with _up_task_lock:
+        cur = _up_task.get("cur")
+        if aid is None:
+            return dict(cur) if cur else None
+        if cur and cur.get("area") == aid:
+            return dict(cur)
+        return next((dict(t) for t in reversed(_up_task["recent"]) if t.get("area") == aid), None)
+
+
+_up_albums = {"at": 0, "rows": []}
+
+
+def up_albums(fresh=False):
+    """Nur die Immich-Alben (eigene und geteilte) für «Übernehmen», 60 s im Speicher."""
+    if fresh or time.time() - _up_albums["at"] > 60:
+        with concurrent.futures.ThreadPoolExecutor(2) as ex:
+            f_own, f_shared = ex.submit(api, "GET", "/albums"), ex.submit(api, "GET", "/albums?shared=true")
+            rows = {}
+            for a in f_own.result() + f_shared.result():
+                rows.setdefault(a["id"], {"id": a["id"], "name": a.get("albumName", ""), "count": a.get("assetCount", 0)})
+        _up_albums.update(at=time.time(), rows=sorted(rows.values(), key=lambda x: x["name"].casefold()))
+    return _up_albums["rows"]
+
+
+def up_take(aid, b):
+    """Gewählte Dateien übernehmen: target album (id oder neuer Name) bzw. folder (Pfad in Immich); mode copy|move;
+    desc = Gastname als Beschreibung, tag = Tag Upload/<Bereich>/<Gast>; dupe skip|rename (Ordner: gleicher Name im Ziel
+    auslassen oder mit neuem Namen ablegen, nie überschreiben). Läuft im Hintergrund."""
+    rec = UPLOADS.get(aid)
+    ids = {x for x in b.get("ids") or [] if isinstance(x, str)}
+    files = UPLOADS.files(aid, ids)
+    if not files:
+        raise ValueError("Keine Dateien gewählt")
+    mode = "move" if b.get("mode") == "move" else "copy"
+    target = b.get("target")
+    job = {"area": aid, "title": rec["title"], "mode": mode, "count": len(files), "done": 0, "ok": 0, "dup": 0, "skip": 0, "errors": [],
+           "dupe": "rename" if b.get("dupe") == "rename" else "skip", "log": [],
+           "desc": b.get("desc", True) is not False, "tag": b.get("tag", True) is not False, "by": actor(),
+           "started": datetime.now().astimezone().isoformat(timespec="seconds"), "state": "running"}
+    if target == "album":
+        album, name = str(b.get("album") or ""), " ".join(str(b.get("albumName") or "").split())[:200]
+        if album:
+            job["album"] = check_id(album)
+            job["where"] = "Album " + (api("GET", f"/albums/{job['album']}?withoutAssets=true").get("albumName") or album)
+        elif name:
+            job["albumName"], job["where"] = name, f"Album {name} (neu)"
+        else:
+            raise ValueError("Album wählen oder Namen für ein neues eingeben")
+    elif target == "folder":
+        fm = up_folder_map()
+        if not fm:
+            raise ValueError("Ziel «Ordner» ist nicht eingerichtet (UPLOAD_FOLDER_MAP)")
+        folder = clean_folder({"path": b.get("folder") or ""})["path"]
+        if not (folder == fm[0] or folder.startswith(fm[0] + "/")):
+            raise ValueError(f"Ordner muss unter {fm[0]} liegen")
+        roots = [r for r in folder_roots() if folder == r["path"] or folder.startswith(r["path"] + "/")]
+        if not roots:
+            raise ValueError("Ordner liegt in keiner Bibliothek")
+        job["folder"], job["library"], job["where"] = folder, max(roots, key=lambda r: len(r["path"]))["id"], "Ordner " + folder
+    else:
+        raise ValueError("Ziel: album oder folder")
+    with _up_task_lock:
+        if _up_task.get("cur"):
+            raise ValueError("Es läuft schon eine Übernahme – kurz warten")
+        _up_task["cur"] = job
+    threading.Thread(target=up_take_run, args=(rec, files, job), daemon=True).start()
+    return {"task": dict(job)}
+
+
+def up_write_new(path, src):
+    """Datei exklusiv anlegen (nie überschreiben); FileExistsError, wenn der Name schon da ist."""
+    with open(src, "rb") as i, open(path, "xb") as o:
+        try:
+            shutil.copyfileobj(i, o, 1 << 20)
+        except OSError:
+            o.close()
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise
+
+
+def up_take_run(rec, files, job):
+    taken, skipped, tags, assets, dest = [], [], {}, [], ""
+    try:
+        if job.get("folder"):
+            imm, ctr = up_folder_map()
+            dest = ctr + job["folder"][len(imm):]
+            try:
+                os.makedirs(dest, exist_ok=True)
+                if not os.access(dest, os.W_OK):
+                    raise PermissionError(13, "Permission denied")
+            except PermissionError:
+                raise ValueError(f"Ordner {job['folder']}: keine Schreibrechte für den Container "
+                                 f"(Benutzer {getattr(os, 'getuid', lambda: '?')()}:{getattr(os, 'getgid', lambda: '?')()})") from None
+            except OSError as e:
+                raise ValueError(f"Ordner {job['folder']} anlegen: {e.strerror or e}") from None
+        for f in files:
+            src = UPLOADS.file_path(rec, f)
+            desc = f"Hochgeladen von {f['guest']}" if job["desc"] else ""
+            tag = up_tag_name(rec, f["guest"]) if job["tag"] else ""
+            try:
+                if dest:
+                    base, ext = os.path.splitext(upmod.file_name(f["name"]))
+                    name, n = base + ext, 1
+                    while True:
+                        free = not os.path.lexists(os.path.join(dest, name)) and not os.path.lexists(os.path.join(dest, name + ".xmp"))
+                        if free or job["dupe"] == "skip":
+                            break
+                        n += 1
+                        name = f"{base}_{n}{ext}"
+                    try:
+                        if not free:
+                            raise FileExistsError
+                        up_write_new(os.path.join(dest, name), src)
+                    except FileExistsError:
+                        skipped.append(f["id"])
+                        job["skip"] += 1
+                        job["log"].append({"name": f["name"], "skip": 1})
+                        job["done"] += 1
+                        continue
+                    if desc or tag:
+                        try:
+                            with open(os.path.join(dest, name + ".xmp"), "x", encoding="utf-8") as x:
+                                x.write(up_xmp(desc, [tag] if tag else []))
+                        except FileExistsError:
+                            job["errors"].append(f"{name}.xmp: schon da, nicht überschrieben"[:200])
+                    job["log"].append({"name": f["name"], "to": name} if name != f["name"] else {"name": f["name"]})
+                else:
+                    asset, status = immich_upload(src, f)
+                    assets.append(asset)
+                    if status == "duplicate":
+                        job["dup"] += 1
+                    elif desc:
+                        api("PUT", f"/assets/{asset}", {"description": desc})
+                    if tag:
+                        tags.setdefault(tag, []).append(asset)
+                    job["log"].append({"name": f["name"], "dup": 1} if status == "duplicate" else {"name": f["name"]})
+                taken.append(f["id"])
+                job["ok"] += 1
+            except (ImmichError, OSError, ValueError, KeyError) as e:
+                job["errors"].append(f"{f['name']}: {e}"[:200])
+            job["done"] += 1
+        if assets:
+            if job.get("albumName"):
+                job["album"] = api("POST", "/albums", {"albumName": job["albumName"]})["id"]
+                _up_albums["at"] = 0  # neues Album: Liste beim nächsten Öffnen neu holen
+                job["where"] = "Album " + job["albumName"]
+            for c in chunks(assets, 500):
+                api("PUT", f"/albums/{job['album']}/assets", {"ids": c})
+            for value, ids in tags.items():
+                try:
+                    r = _tag_write("PUT", "/tags", {"tags": [value]})
+                    t = next((x for x in r or [] if tag_value(x) == value), None)
+                    if t:
+                        for c in chunks(ids, 500):
+                            _tag_write("PUT", f"/tags/{t['id']}/assets", {"ids": c})
+                except (ImmichError, ValueError) as e:
+                    job["errors"].append(f"Tag {value}: {e}"[:200])
+        if dest and taken:
+            try:
+                api("POST", f"/libraries/{job['library']}/scan")
+            except ImmichError as e:
+                job["errors"].append(f"Bibliothek scannen: {e} (Recht library.update)"[:200])
+        if job["mode"] == "move":
+            UPLOADS.remove_files(rec["id"], taken)
+            UPLOADS.mark_taken(rec["id"], [], job["where"], skipped, job.get("folder", ""))
+        else:
+            UPLOADS.mark_taken(rec["id"], taken, job["where"], skipped, job.get("folder", ""))
+    except Exception as e:  # noqa: BLE001 – Fehler gehören in den Auftrag, nicht in den Thread
+        traceback.print_exc()
+        job["errors"].append(str(e)[:200])
+    finally:
+        job["state"] = "error" if job["errors"] and not job["ok"] else "done"
+        job["ended"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        with _up_task_lock:
+            _up_task["cur"] = None
+            _up_task["recent"] = (_up_task["recent"] + [job])[-10:]
+        act(f"Upload-Bereich «{job['title']}»: {job['ok']} von {job['count']} Dateien "
+            f"{'verschoben' if job['mode'] == 'move' else 'kopiert'} nach {job.get('where')}"
+            + (f", {job['dup']} schon in Immich" if job["dup"] else "")
+            + (f", {job['skip']} ausgelassen (Name schon im Ordner)" if job["skip"] else "")
+            + (f"; übernommen: {', '.join(x['name'] + (' → ' + x['to'] if x.get('to') else '') for x in job['log'] if not x.get('skip'))[:1500]}"
+               if job["ok"] else "")
+            + (f", {len(job['errors'])} Fehler: {' | '.join(job['errors'][:3])}" if job["errors"] else ""))
+
+
+def up_queue():
+    """Übernehmen für den Job-Monitor (wie ZIP)."""
+    cur = up_task_state()
+    if not cur:
+        return []
+    return [{"id": "up-" + cur["area"], "title": f"Upload übernehmen: {cur['title']}", "kind": "upload", "state": "running",
+             "progress": round(cur["done"] / cur["count"], 3) if cur["count"] else None, "started": cur.get("started"),
+             "by": cur.get("by") or "", "actions": []}]
+
+
+def up_zip(handler, aid, ids):
+    """ZIP der gewählten Dateien direkt an die Verwaltung (gestreamt, ohne Zwischendatei)."""
+    rec = UPLOADS.get(aid)
+    files = UPLOADS.files(aid, set(ids) if ids else None)
+    if not files:
+        raise ValueError("Keine Dateien gewählt")
+    name = re.sub(r"[^\w.-]+", "_", rec["title"]).strip("_")[:60] or "upload"
+    handler.send_response(200)
+    handler.send_header("Content-Type", "application/zip")
+    handler.send_header("Content-Disposition", f'attachment; filename="{name}.zip"')
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    handler.close_connection = True
+    seen = set()
+
+    class Out(io.RawIOBase):
+        def writable(self):
+            return True
+
+        def write(self, b):
+            handler.wfile.write(b)
+            return len(b)
+
+    with zipfile.ZipFile(Out(), "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+        for f in files:
+            guest = re.sub(r"[^\w .-]+", "_", f["guest"]).strip() or "Gast"
+            arc = f"{guest}/{upmod.file_name(f['name'])}"
+            base, ext = os.path.splitext(arc)
+            n = 1
+            while arc.lower() in seen:
+                n += 1
+                arc = f"{base}_{n}{ext}"
+            seen.add(arc.lower())
+            z.write(UPLOADS.file_path(rec, f), arc)
+    act(f"Upload-Bereich «{rec['title']}»: ZIP mit {len(files)} Dateien heruntergeladen")
+
+
+UP_PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#e4e7eb"/>'
+                  '<path d="M19 15v18l15-9z" fill="#7b8794"/></svg>')
+UP_NOPIC = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#e4e7eb"/>'
+            '<path d="M12 34l9-11 7 8 4-5 6 8z" fill="#7b8794"/><circle cx="31" cy="17" r="3" fill="#7b8794"/></svg>')
+
+
+def up_thumb(aid, fid):
+    """Vorschaubild einer hochgeladenen Datei für die Verwaltung (Pillow, zwischengespeichert); Video/HEIC ohne Pillow: Platzhalter."""
+    rec = UPLOADS.get(aid)
+    f = next(iter(UPLOADS.files(aid, {fid})), None)
+    if not f:
+        raise KeyError(fid)
+    if f["kind"] == "video":
+        return UP_PLACEHOLDER.encode(), "image/svg+xml"
+    tp = UPLOADS.thumb_path(rec, f)
+    try:
+        with open(tp, "rb") as x:
+            return x.read(), "image/jpeg"
+    except OSError:
+        pass
+    if previews.load_pil(PREVIEW.pylib, PREVIEW.install, log):
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(UPLOADS.file_path(rec, f)) as im:
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((400, 400))
+                buf = io.BytesIO()
+                im.convert("RGB").save(buf, "JPEG", quality=80)
+            with open(tp + ".tmp", "wb") as x:
+                x.write(buf.getvalue())
+            os.replace(tp + ".tmp", tp)
+            return buf.getvalue(), "image/jpeg"
+        except Exception:  # noqa: BLE001 – z.B. HEIC/DNG ohne Plugin: Platzhalter
+            pass
+    if f["ext"] in (".jpg", ".jpeg", ".png", ".webp", ".gif") and f["size"] <= 8 * 1024 * 1024:
+        with open(UPLOADS.file_path(rec, f), "rb") as x:
+            return x.read(), upmod.MIME[f["ext"]]
+    return UP_NOPIC.encode(), "image/svg+xml"
+
+
+# -- Gästeseite
+def up_cookie(rec):
+    return "up" + rec["token"][:8], hmac.new(ov_secret(), ("up\0" + rec["token"] + "\0" + rec["pwHash"]).encode(),
+                                             hashlib.sha256).hexdigest()[:40]
+
+
+def up_dev_name(rec):
+    return "upd" + rec["token"][:8]
+
+
+def up_dev_id(rec, key):
+    """Geräte-ID eines Gastes aus dem zufälligen Cookie-Schlüssel (HMAC, der Schlüssel selbst wird nie gespeichert)."""
+    if not re.fullmatch(r"[0-9a-f]{32}", key or ""):
+        return ""
+    return hmac.new(ov_secret(), ("updev\0" + rec["token"] + "\0" + key).encode(), hashlib.sha256).hexdigest()[:24]
+
+
+UP_EN = {"Fotos für {0} hochladen": "Upload photos for {0}", "Deine Uploads": "Your uploads",
+         "Nur du siehst diese Vorschau, auf diesem Gerät.": "Only you can see this preview, on this device.", "Lade deine Fotos und Videos hoch.": "Upload your photos and videos.", "Lade deine Fotos hoch.": "Upload your photos.",
+         "offen bis": "open until", "Dein Name": "Your name",
+         "Steht bei deinen Fotos, damit man weiss, von wem sie sind.": "Shown with your photos so everyone knows who took them.",
+         "Fotos und Videos wählen": "Choose photos and videos", "Fotos wählen": "Choose photos", "höchstens": "at most",
+         "pro Datei": "per file", "Seite offen lassen,": "Keep this page open", "bis alles hochgeladen ist.": "until everything is uploaded.",
+         "Du lädst als": "Uploading as", "hoch.": "", "gespeichert": "saved", "wartet": "waiting", "Fehler": "error",
+         "Danke": "Thank you", "angekommen.": "arrived.", "Fotos": "photos", "Foto": "photo", "Videos": "videos", "Video": "video",
+         "und": "and", "sind": "", "ist": "", "Weitere hochladen": "Upload more", "Bitte zuerst deinen Namen eingeben.": "Please enter your name first.",
+         "Die Fotos sieht nur, wer den Bereich angelegt hat.": "Only the person who created this page sees the photos.",
+         "Passwort": "Password", "Öffnen": "Open", "Passwort falsch.": "Wrong password.",
+         "Diese Seite ist mit einem Passwort geschützt.": "This page is protected by a password.",
+         "Nicht mehr verfügbar": "No longer available", "Dieser Upload ist abgelaufen oder wurde gelöscht.":
+         "This upload page has expired or was deleted.", "Nicht aktiv": "Not active",
+         "Dieser Upload ist zurzeit nicht aktiv.": "This upload page is currently not active.",
+         "Verbindung unterbrochen, versuche es erneut …": "Connection lost, retrying …", "zu gross": "too large",
+         "nicht hochgeladen": "not uploaded", "Nicht erlaubt": "Not allowed", "Dateityp nicht erlaubt": "File type not allowed", "erlaubt:": "allowed:",
+         "Videos sind hier nicht erlaubt": "Videos are not allowed here", "Der Bereich ist voll": "This page is full",
+         "Der Speicher ist voll": "Storage is full", "Datei passt nicht zum Typ": "File does not match its type",
+         "Name fehlt": "Name missing", "Datei zu gross": "File too large", "Datei leer": "File is empty",
+         "Upload abgelaufen": "Upload expired", "Bitte neu laden": "Please reload the page"}
+
+
+def up_text(s, lang):
+    return UP_EN.get(s, s) if lang == "en" else s
+
+
+UP_JS = r"""(function(){
+var m=document.getElementById('up'),C=JSON.parse(m.dataset.cfg),T=C.t,t=function(s){return T[s]===undefined?s:T[s]};
+var base=location.pathname.replace(/\/+$/,''),name=document.getElementById('name'),pick=document.getElementById('files'),
+list=document.getElementById('list'),start=document.getElementById('start'),busy=document.getElementById('busy'),
+done=document.getElementById('done'),who=document.getElementById('who'),err=document.getElementById('err');
+var KEY='smart-up-name',run='',queue=[],active=0,lock=null,okP=0,okV=0;
+try{name.value=localStorage.getItem(KEY)||''}catch(e){}
+function rid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+function mb(n){return n>=1073741824?(n/1073741824).toFixed(1)+' GB':(n/1048576).toFixed(1)+' MB'}
+function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function show(x){start.hidden=x!=='start';busy.hidden=x!=='busy';done.hidden=x!=='done';if(x==='busy')document.getElementById('mine').hidden=true}
+async function mine(){try{var r=await fetch(base+'/mine',{credentials:'same-origin'});if(!r.ok)return;var j=await r.json(),g=document.getElementById('mg'),it=j.items||[];
+  g.textContent='';it.forEach(function(f){var i=el('img');i.loading='lazy';i.alt='';i.src=base+'/mine/'+encodeURIComponent(f.id);
+  var d=el('div',f.kind==='video'?'v':'');d.appendChild(i);g.appendChild(d)});
+  document.getElementById('mn').textContent=it.length?'('+it.length+')':'';document.getElementById('mine').hidden=!it.length||!busy.hidden}catch(e){}}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function wake(on){try{if(on&&navigator.wakeLock&&!lock)navigator.wakeLock.request('screen').then(function(l){lock=l},function(){});
+if(!on&&lock){lock.release();lock=null}}catch(e){}}
+async function post(path,body,type){var r=await fetch(base+path,{method:'POST',body:body,credentials:'same-origin',
+headers:{'Content-Type':type||'application/json'}});var j={};try{j=await r.json()}catch(e){}return{s:r.status,j:j}}
+function state(it,s){it.st.textContent=s}
+async function send(it){
+  var f=it.file,tries=0,s;
+  while(true){try{s=await post('/start',JSON.stringify({guest:name.value,name:f.name,size:f.size,run:run,
+    modified:f.lastModified?new Date(f.lastModified).toISOString():''}));
+    if(s.s>=500&&s.s!==507&&++tries<=6){await sleep(1500*tries);continue}break}
+    catch(e){if(++tries>6)throw e;state(it,t('Verbindung unterbrochen, versuche es erneut …'));await sleep(1500*tries)}}
+  if(s.s!==200)throw new Error(t(s.j.error||'Fehler'));
+  var id=s.j.id,off=s.j.offset,ch=s.j.chunk;tries=0;
+  while(off<f.size){
+    var r;
+    try{r=await post('/put/'+id+'?at='+off,f.slice(off,Math.min(f.size,off+ch)),'application/octet-stream')}
+    catch(e){if(++tries>8)throw e;state(it,t('Verbindung unterbrochen, versuche es erneut …'));await sleep(1500*tries);continue}
+    if(r.s===200){off=r.j.offset;tries=0}else if(r.s===409&&typeof r.j.offset==='number'){off=r.j.offset}
+    else if(r.s>=500&&r.s!==507&&++tries<=8){await sleep(1500*tries);continue}else throw new Error(t(r.j.error||'Fehler'));
+    it.bar.style.width=Math.round(off/f.size*100)+'%';state(it,Math.round(off/f.size*100)+' %');
+  }
+  return s.j.kind;
+}
+async function worker(){
+  while(queue.length){var it=queue.shift();active++;
+    try{var k=await send(it);it.row.className='up ok';it.bar.style.width='100%';state(it,t('gespeichert'));if(k==='video')okV++;else okP++}
+    catch(e){it.row.className='up bad';state(it,e.message||t('Fehler'))}
+    active--}
+}
+async function go(files){
+  err.hidden=true;
+  if(!name.value.trim()){err.textContent=t('Bitte zuerst deinen Namen eingeben.');err.hidden=false;name.focus();pick.value='';return}
+  try{localStorage.setItem(KEY,name.value.trim())}catch(e){}
+  if(!run)run=rid();
+  who.textContent=name.value.trim();show('busy');wake(true);
+  for(var i=0;i<files.length;i++){var f=files[i],row=el('div','up'),tt=el('div','t'),bar=el('div','bar'),b=el('i');
+    tt.appendChild(el('span','n',f.name+' · '+mb(f.size)));var st=el('span','s',t('wartet'));tt.appendChild(st);bar.appendChild(b);
+    row.appendChild(tt);row.appendChild(bar);list.appendChild(row);
+    if(f.size>C.max*1048576){row.className='up bad';st.textContent=t('zu gross')+' (max. '+C.max+' MB)';continue}
+    queue.push({file:f,row:row,bar:b,st:st})}
+  pick.value='';
+  if(active)return;
+  await Promise.all([worker(),worker()]);
+  wake(false);
+  try{await post('/done',JSON.stringify({guest:name.value,run:run}))}catch(e){}
+  document.getElementById('thanks').textContent=t('Danke')+', '+name.value.trim()+'!';
+  var parts=[];if(okP)parts.push(okP+' '+(okP===1?t('Foto'):t('Fotos')));if(okV)parts.push(okV+' '+(okV===1?t('Video'):t('Videos')));
+  document.getElementById('count').textContent=parts.length?(parts.join(' '+t('und')+' ')+' '+t(okP+okV===1?'ist':'sind')+' '+t('angekommen.')).replace(/\s+/g,' '):'';
+  var bad=list.querySelectorAll('.up.bad').length;document.getElementById('bad').textContent=bad?bad+' '+t('nicht hochgeladen'):'';
+  show('done');mine();
+}
+pick.addEventListener('change',function(){if(pick.files.length)go(pick.files)});
+document.getElementById('more').addEventListener('click',function(){list.textContent='';run=rid();okP=0;okV=0;show('start')});
+mine();
+window.addEventListener('beforeunload',function(e){if(active||queue.length){e.preventDefault();e.returnValue=''}});
+})();"""
+
+UP_CSS = """<style>.pick{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;margin:12px 0 0;padding:22px 12px;
+border:2px dashed #7b8794;border-radius:12px;cursor:pointer}.pick svg{width:38px;height:38px;color:#2f6f8f}.pick b{font-size:17px}
+.pick input{position:absolute;width:1px;height:1px;opacity:0}.pick:focus-within{outline:2px solid #2f6f8f;outline-offset:2px}
+.mut{color:#7b8794;font-size:13px}.legal{text-align:left;margin:12px 0 0;padding:8px 10px;border-left:3px solid #2f6f8f;
+background:#e2edf2;border-radius:0 8px 8px 0;font-size:13px}.up{text-align:left;padding:7px 0;border-top:1px solid #e4e7eb;font-size:13px}
+.up:first-child{border-top:0}.up .t{display:flex;justify-content:space-between;gap:8px}
+.up .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.up .s{flex:none}.up.ok .s{color:#1f7a3d}.up.bad .s{color:#b91c1c}
+.bar{height:4px;background:#e4e7eb;border-radius:2px;margin-top:4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#2f6f8f}
+.up.ok .bar i{background:#1f7a3d}.ok-mark{font-size:40px;color:#1f7a3d;line-height:1;margin:0 0 .4rem}.btn.wide{width:100%}
+#name{width:100%;box-sizing:border-box}.mh{font-size:16px;margin:1.4rem 0 .5rem;text-align:left}
+.mg{display:grid;grid-template-columns:repeat(auto-fill,minmax(4.5rem,1fr));gap:6px}.mg div{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:#e4e7eb}
+.mg img{width:100%;height:100%;object-fit:cover;display:block}.mg .v:after{content:"▶";position:absolute;left:5px;top:3px;font-size:11px;color:#fff;text-shadow:0 0 3px #000}
+#mine .mut{text-align:left;margin:6px 0 0}[hidden]{display:none!important}
+@media(prefers-color-scheme:dark){.legal{background:#24343c}.up{border-color:#333}.bar{background:#333}.mg div{background:#333}}</style>"""
+
+
+UP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'self'; connect-src 'self'"
+          + (f" {UMAMI_ORIGIN}" if UMAMI_LINKS else "") + f"; script-src {csp_hash(UP_JS)}"
+          + (f" {UMAMI_ORIGIN} {csp_hash(HP_UMAMI_JS)}" if UMAMI_LINKS else ""))
+
+
+def up_html(lang, title, body):
+    return card_html(lang, title, UP_CSS + body, umami_tags(UMAMI_LINKS, "/link/upload", inline=True))
+
+
+def up_day(rec, lang):
+    d = date.fromisoformat(rec["day"])
+    return f"{d.day} {MONTHS_EN[d.month - 1]} {d.year}" if lang == "en" else f"{d.day}.{d.month}.{d.year}"
+
+
+def up_page(rec, lang, unlocked, err=False):
+    def t(s):
+        return html.escape(up_text(s, lang))
+    vid = rec.get("video")
+    head = html.escape(up_text("Fotos für {0} hochladen", lang).format(rec["title"]))  # Gästetext statt Claim (GD)
+    lead = (f'<p>{t("Lade deine Fotos und Videos hoch." if vid else "Lade deine Fotos hoch.")}<br>'
+            f'<span class="mut">{t("offen bis")} {up_day(rec, lang)}</span></p>')
+    if not unlocked:
+        e = f'<p class="err">{t("Passwort falsch.")}</p>' if err else ""
+        body = lead + (f'<p>{t("Diese Seite ist mit einem Passwort geschützt.")}</p>{e}<form method="post">'
+                       f'<p><input type="password" name="pw" autocomplete="current-password" required autofocus aria-label="{t("Passwort")}" '
+                       f'placeholder="{t("Passwort")}"></p><p><button class="btn">{t("Öffnen")}</button></p></form>')
+        return up_html(lang, head, body)
+    cfg = {"max": rec["maxMB"], "t": dict(UP_EN) if lang == "en" else {}}
+    legal = f'<p class="legal"><b>{t("Seite offen lassen,")}</b> {t("bis alles hochgeladen ist.")}</p>'
+    body = (f'<div id="up" data-cfg="{html.escape(json.dumps(cfg, ensure_ascii=False))}">'
+            f'<div id="start">{lead}<p><input id="name" maxlength="{upmod.NAME_MAX}" autocomplete="name" '
+            f'placeholder="{t("Dein Name")}" aria-label="{t("Dein Name")}"></p>'
+            f'<p class="mut" style="text-align:left;margin:4px 0 0">{t("Steht bei deinen Fotos, damit man weiss, von wem sie sind.")}</p>'
+            f'<p class="err" id="err" role="alert" hidden></p>'
+            f'<label class="pick"><b>{t("Fotos und Videos wählen" if vid else "Fotos wählen")}</b>'
+            f'<span class="mut">{t("höchstens")} {rec["maxMB"]} MB {t("pro Datei")}{up_types_hint(rec, t)}</span>'
+            f'<input type="file" id="files" multiple accept="{up_accept(rec)}"></label>{legal}</div>'
+            f'<div id="busy" hidden><p>{t("Du lädst als")} <b id="who"></b> {t("hoch.")}</p><div id="list" aria-live="polite"></div>'
+            f'{legal}</div>'
+            f'<div id="done" hidden><p class="ok-mark" aria-hidden="true">✓</p><h2 id="thanks" style="margin:0 0 .4rem"></h2>'
+            f'<p id="count"></p><p class="err" id="bad"></p><p><button class="btn wide" id="more" type="button">{t("Weitere hochladen")}</button></p>'
+            f'<p class="mut">{t("Die Fotos sieht nur, wer den Bereich angelegt hat.")}</p></div>'
+            f'<div id="mine" hidden><h2 class="mh">{t("Deine Uploads")} <span id="mn"></span></h2><div id="mg" class="mg"></div>'
+            f'<p class="mut">{t("Nur du siehst diese Vorschau, auf diesem Gerät.")}</p></div></div>'
+            f"<script>{UP_JS}</script>")
+    return up_html(lang, head, body)
+
+
+def up_gone_page(lang, off=False):
+    if off:
+        return up_html(lang, up_text("Nicht aktiv", lang), f'<p>{up_text("Dieser Upload ist zurzeit nicht aktiv.", lang)}</p>')
+    return up_html(lang, up_text("Nicht mehr verfügbar", lang),
+                   f'<p>{up_text("Dieser Upload ist abgelaufen oder wurde gelöscht.", lang)}</p>')
+
+
+def up_notify(rec, guest, photos, videos):
+    """ntfy nach einem fertigen Durchgang eines Gastes (nie pro Foto)."""
+    what = " und ".join(x for x in (f"{photos} {'Foto' if photos == 1 else 'Fotos'}" if photos else "",
+                                    f"{videos} {'Video' if videos == 1 else 'Videos'}" if videos else "") if x)
+    msg = f"{guest} hat {what} in {rec['title']} hochgeladen"
+    log(f"Upload-Bereich: {msg}")
+
+    def go():
+        try:
+            ok, why = monitor_send(f"Upload: {rec['title']}", msg, prio=3, tags=("inbox_tray",))
+            if not ok and why:
+                log(f"Upload-Meldung: {why}"[:200])
+        except Exception as e:  # noqa: BLE001 – Meldung darf den Gast nie stören
+            log(f"Upload-Meldung: {e}"[:200])
+    threading.Thread(target=go, daemon=True).start()
+
+
+JOBS.add("upclean", "Upload-Bereiche aufräumen", "Verwirft angefangene Uploads (älter als 48 h oder Bereich zu), entfernt "
+         "verwaiste Dateien und vergisst abgelaufene leere Bereiche nach 30 Tagen. Dateien bleiben, bis sie übernommen "
+         "oder gelöscht sind.", job_upclean)
+JOBS.cfg["every"].setdefault("upclean", 60)
+
+
 # Marken, deren Zahlen die Statistik mitzeigt (Komma-Liste, z.B. «mosaik,collage»); gesetzt und leer = nur Smart, nicht gesetzt = alle
-# bekannten Marken. Wirkt nur mit fremden Links (SHARES_API_KEY und Familie), ohne sie zeigt die Statistik immer nur Smart.
+# bekannten Marken. Wirkt nur mit fremden Links (SMART_HUB_API_KEY und Familie), ohne sie zeigt die Statistik immer nur Smart.
 STATS_BRANDS = [k for k in (x.strip().lower() for x in os.environ.get("STATS_BRANDS", ",".join(FOREIGN_SOURCES)).split(",")) if k in FOREIGN_SOURCES]
 STORAGE_TTL = 3600  # Speicher höchstens einmal pro Stunde neu zählen (Entscheid 91)
-STORAGE_SKIP = {"import"}  # alter Export früherer Versionen, keine Daten von Smart
+STORAGE_SKIP = {"import", "zip", "upload", "assetindex"}  # import: alter Export früherer Versionen; zip: ZIP-Downloads, eigene Zeile «zip»
+# (1.0.183); assetindex: Altdaten des zu Duplicates umgezogenen Asset-Index (1.0.214), zählen nicht mit
 _storage_cache = {}
 
 
@@ -5381,13 +7419,38 @@ def brand_works(raw):
     return out
 
 
+def board_works():
+    """Werke für das Umami-Board («Booklets/Abgleiche/Hefte erstellt») aus dem Marken-Speicher; None = noch kein Stand."""
+    return {s["id"]: brand_works((d or {}).get("works")) for s, d, _ in brands_stored() if s["id"] in boardmod.WORKS}
+
+
 def brand_storage(raw):
     """storage einer Marke prüfen; None, wenn es fehlt oder unbrauchbar ist."""
     if not isinstance(raw, dict) or stat_int(raw.get("bytes")) is None:
         return None
     m = raw.get("measured")
-    return {"bytes": raw["bytes"], "files": stat_int(raw.get("files")),
-            "measured": m if isinstance(m, str) and parse_exp(m) is not None else ""}
+    out = {"bytes": raw["bytes"], "files": stat_int(raw.get("files")),
+           "measured": m if isinstance(m, str) and parse_exp(m) is not None else ""}
+    parts = storage_parts(raw.get("parts"))
+    if parts:
+        out["parts"] = parts
+    return out
+
+
+def storage_parts(raw):
+    """Optionale Aufteilung des Speichers einer Marke (1.0.215, z. B. Duplicates: Index, Thumbnails):
+    [{key, label, labelEn, bytes, files}]; unbrauchbare Einträge fallen weg, höchstens 12."""
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict) or stat_int(x.get("bytes")) is None:
+            continue
+        key = str(x.get("key") or "")[:40]
+        label = str(x.get("label") or key)[:60]
+        out.append({"key": key, "label": label, "labelEn": str(x.get("labelEn") or label)[:60],
+                    "bytes": x["bytes"], "files": stat_int(x.get("files"))})
+        if len(out) >= 12:
+            break
+    return out
 
 
 def merge_days(*parts):
@@ -5420,8 +7483,10 @@ def stats_data():
     codes, names, views, now = known_codes(), load_rcpt(), load_views(), datetime.now(timezone.utc)
     defs = load_defs()
     work_of = {sl: d["id"] for d in defs for sl in def_slugs(d)}
-    got = [g for g in fetch_brands() if g[0]["id"] in STATS_BRANDS]
-    rows, _ = foreign_rows(got, views, now)  # speichert auch die Likes der Marken (Entscheid 79)
+    stored = [g for g in brands_stored() if g[0]["id"] in STATS_BRANDS]  # Stand aus dem Marken-Speicher
+    got = [(s, d) for s, d, _ in stored]
+    bmeta = {s["id"]: m for s, _, m in stored}
+    rows, _ = foreign_rows(got, views, now)
     lk = load_likes()
     own_days = lambda lid: dict((views.get(lid) or {}).get("days") or {})  # noqa: E731
     like_days = lambda lid: dict((lk.get(lid) or {}).get("days") or {})  # noqa: E731
@@ -5458,9 +7523,136 @@ def stats_data():
         works += [dict(x, brand=key) for x in w or []]
         if st:
             storage[key] = st
-        brands.append({"key": key, "label": BRAND_LABELS.get(key, s["name"]), "ok": data is not None,
-                       "works": w is not None, "storage": st is not None, "downloads": has_dl})
-    return {"today": local_today(), "keep": VIEW_DAYS_KEEP, "brands": brands, "works": works, "storage": storage, "links": links}
+        m = bmeta.get(key) or {}
+        brands.append({"key": key, "label": BRAND_LABELS.get(key, s["name"]), "ok": data is not None and bool(m.get("ok")),
+                       "works": w is not None, "storage": st is not None, "downloads": has_dl, "at": m.get("at") or "",
+                       "stale": data is not None and bool(m) and not m.get("ok")})
+    zl = zip_link_rows(views, now)  # ZIP-Downloads als eigene Quelle (Roger 1.0.205): Werke = ZIPs, Aufrufe = Seite /og/zip
+    for r in zl:
+        z = ZIPS.recs.get(r["zip"]) or {}
+        links.append(stat_row("zip", dict(r, views=(views.get(r["id"]) or {}).get("views", 0)), own_days(r["id"]), {}, None,
+                              {d: n for d, n in (z.get("dlDays") or {}).items() if isinstance(n, int) and n > 0},
+                              r["views"], work=r["zip"]))
+        works.append({"brand": "zip", "id": r["zip"], "title": r["title"], "created": stat_day(r["createdAt"]), "video": False,
+                      "bytes": z.get("size") if z.get("status") == "ready" else None})
+    zu = ZIPS.usage()
+    storage["zip"] = {"bytes": zu["bytes"], "files": zu["count"], "measured": ""}
+    brands.append({"key": "zip", "label": "ZIP-Download", "ok": True, "works": True, "storage": True, "downloads": True})
+    for r in up_link_rows(views, now):  # Upload-Bereiche wie ZIP: Werke = Bereiche, Aufrufe = Gästeseite /og/up
+        links.append(stat_row("upload", r, own_days(r["id"]), {}, None, work=r["upload"]))
+        works.append({"brand": "upload", "id": r["upload"], "title": r["title"], "created": stat_day(r["createdAt"]),
+                      "video": False, "bytes": r["bytes"]})
+    uu = UPLOADS.usage()
+    storage["upload"] = {"bytes": uu["bytes"], "files": uu["files"], "measured": ""}
+    brands.append({"key": "upload", "label": "Upload-Bereich", "ok": True, "works": True, "storage": True, "downloads": False})
+    for s, data, meta in kiosks_stored():  # Kioske (Entscheid 146): eigener Eintrag direkt nach der Marke ihres Typs
+        key = s["src"]
+        w = brand_works(data.get("works")) if data else None
+        st = brand_storage(data.get("storage")) if data else None
+        has_dl = False
+        for x in kiosk_links(data) or []:
+            r = kiosk_row(key, x, now)
+            if not r:
+                continue
+            wk = x.get("work")
+            dls = stat_int(x.get("downloads"))
+            has_dl = has_dl or dls is not None
+            links.append(stat_row(key, r, view_days(x.get("viewDays")), view_days(x.get("likeDays"), "likes"), r.get("likes"),
+                                  view_days(x.get("downloadDays"), "downloads"), dls, x.get("video") is True,
+                                  str(wk) if isinstance(wk, (str, int)) and not isinstance(wk, bool) else ""))
+        works += [dict(x, brand=key) for x in w or []]
+        if st:
+            storage[key] = st
+        brands.append({"key": key, "label": s["label"], "kiosk": True, "type": s["brand"], "ok": kiosk_ok(s, data, meta),
+                       "works": w is not None, "storage": st is not None, "downloads": has_dl, "paused": s["paused"],
+                       "at": (meta or {}).get("at") or "", "stale": data is not None and not s["paused"] and bool(meta) and not meta.get("ok")})
+    brands.sort(key=lambda b: (brand_rank(b.get("type") or b["key"]), bool(b.get("kiosk"))))
+    return {"today": local_today(), "keep": VIEW_DAYS_KEEP, "brands": brands, "works": works, "storage": storage, "links": links,
+            "zip": ZIPS.usage(), "store": store_state()}
+
+
+
+def kiosk_links(data):
+    """Linkliste aus /api/internal/stats eines Kiosks: «links» (Collage- und Puzzle-Kiosk, ohne Adressen), «shares» als
+    Rückfall. Keine Liste = None (die Antwort taugt nicht)."""
+    if not isinstance(data, dict):
+        return None
+    for k in ("links", "shares"):
+        if isinstance(data.get(k), list):
+            return data[k]
+    return None
+
+
+def kiosk_row(key, x, now):
+    """Eine Kiosk-Link-Zeile für stat_row. Kioske geben keine Adresse heraus; Kennung ist «id», sonst das Werk
+    (Collage-Kiosk: ein Link pro Werk). Ohne brauchbare Kennung fällt der Eintrag weg."""
+    if not isinstance(x, dict):
+        return None
+    lid = next((str(x[k]) for k in ("id", "work") if isinstance(x.get(k), (str, int)) and not isinstance(x.get(k), bool)
+                and SHARE_ID_RE.fullmatch(str(x[k]))), "")
+    if not lid:
+        return None
+    text = lambda k: x[k].strip() if isinstance(x.get(k), str) else ""  # noqa: E731
+    exp = parse_exp(text("expires"))
+    if exp is not None and exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return {"id": f"{key}:{lid}", "title": text("title") or text("item") or "Link", "createdAt": text("created"),
+            "expires": exp.astimezone().date().isoformat() if exp else "", "expired": bool(exp and exp < now),
+            "off": x.get("active") is False, "password": x.get("protected") is True, "views": stat_int(x.get("views")) or 0}
+
+
+def kiosk_link_rows(now):
+    """Geteilte Links (1.0.173): Links der Kioske aus /api/internal/stats, nur zum Ansehen. Kioske geben keine Adresse
+    heraus, ändern geht nur im Kiosk-Admin. ([Zeilen], {Quelle: {label, ok, kiosk}})."""
+    rows, sources = [], {}
+    for s, data, meta in kiosks_stored():
+        key = s["src"]
+        st = store_src_state(s["label"], data, meta, kiosk=True, type=s["brand"], paused=s["paused"])
+        st["ok"] = kiosk_ok(s, data, meta)
+        sources[key] = st
+        for x in kiosk_links(data) or []:
+            r = kiosk_row(key, x, now)
+            if not r:
+                continue
+            exp = parse_exp(x.get("expires") if isinstance(x.get("expires"), str) else "")
+            if exp is not None and exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            vd, ld = view_days(x.get("viewDays")), view_days(x.get("likeDays"), "likes")
+            rows.append(dict(r, type="FOREIGN", what=r["title"], item="", albumId="", thumb="", preview="", count=0, slug="", code="",
+                             person="", url="", days=None if exp is None else (exp.astimezone().date() - now.astimezone().date()).days,
+                             dl=False, meta=True, offSince="", validFrom=None, pending=False, managed=s["label"], origin=s["label"],
+                             lastView="", viewDays=bool(vd), likes=stat_int(x.get("likes")), likeDays=bool(ld),
+                             created=stat_day(r["createdAt"]), protection=["Passwort"] if r["password"] else [], owner=s["label"],
+                             open="", openLabel=s["label"], actions=[], source=s["label"], sourceKey=key, kiosk=True))
+    return rows, sources
+
+
+def kiosk_stats():
+    """Zahlen aller Kioske parallel holen: GET <Kiosk>/api/internal/stats mit seinem SMART_HUB_KIOSK_API_KEY (nie SMART_HUB_API_KEY).
+    [(Quelle, Antwort oder None)]; None = nicht erreichbar, falscher Schlüssel oder keine Linkliste (kiosk_links).
+    Pausierte Kioske werden nicht abgefragt, sie behalten ihre letzten guten Zahlen (kiosk_stats.json)."""
+    srcs, res = KIOSKS.sources(paused=True), {}
+    def run(s):
+        code, data, _, _ = hubmod.fetch_json(s["url"] + "/api/internal/stats", s["key"])
+        good = code == 200 and kiosk_links(data) is not None
+        res[s["src"]] = data if good else None
+        kiosk_record(s["id"], good, code)
+    live = [s for s in srcs if s["url"] and s["key"] and not s["paused"]]
+    threads = [threading.Thread(target=run, args=(s,), daemon=True) for s in live]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(hubmod.TIMEOUT + 1)
+    with _kiosk_stats_lock:
+        cache, at = kiosk_stats_cache(), datetime.now().isoformat(timespec="seconds")
+        changed = False
+        for s in live:
+            if res.get(s["src"]) is not None:
+                cache[s["id"]] = {"at": at, "data": res[s["src"]]}
+                changed = True
+        if changed:
+            kiosk_stats_save(cache)
+    return [(s, res.get(s["src"]) if not s["paused"] else (cache.get(s["id"]) or {}).get("data")) for s in srcs]
 
 
 def revoke_foreign(link_id):
@@ -5476,7 +7668,7 @@ def revoke_foreign(link_id):
     title = (x or {}).get("title") or (x or {}).get("item") or sid
     person = (x or {}).get("person") or ""
     req = urllib.request.Request(svc["url"] + "/api/internal/shares/" + urllib.parse.quote(sid, safe=""), method="DELETE",
-                                 headers={"Authorization": f"Bearer {SHARES_API_KEY}", "Accept": "application/json"})
+                                 headers={"Authorization": f"Bearer {SMART_HUB_API_KEY}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=SHARES_TIMEOUT * 2):
             pass
@@ -5490,6 +7682,7 @@ def revoke_foreign(link_id):
         if v.pop(link_id, None) is not None:
             save_views(v)
     act(f"Link '{title}' in {svc['name']} widerrufen" + (f" (für '{person}')" if person else ""), person)
+    brand_refresh(key)
     return {"ok": True}
 
 
@@ -5516,7 +7709,7 @@ def foreign_patch(link_id, need, build):
     body, msg = build(x)
     req = urllib.request.Request(svc["url"] + "/api/internal/shares/" + urllib.parse.quote(sid, safe=""), method="PATCH",
                                  data=json.dumps(body).encode(),
-                                 headers={"Authorization": f"Bearer {SHARES_API_KEY}", "Accept": "application/json",
+                                 headers={"Authorization": f"Bearer {SMART_HUB_API_KEY}", "Accept": "application/json",
                                           "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=SHARES_TIMEOUT * 2):
@@ -5539,6 +7732,7 @@ def foreign_patch(link_id, need, build):
     title = x.get("title") or x.get("item") or sid
     person = x.get("person") if isinstance(x.get("person"), str) else ""
     act(f"Link '{title}' in {name}: {msg}" + (f" (für '{person}')" if person else ""), person)
+    brand_refresh(key)
     return {"ok": True}
 
 
@@ -5656,12 +7850,14 @@ def check_link_action(link_id, action):
 def list_links():
     """Alle Links aller Quellen: was, für wen, gültig bis, Schutz, Herkunft, Aufrufe."""
     codes, names, views, now, rows = known_codes(), load_rcpt(), load_views(), datetime.now(timezone.utc), []
-    for key, src in LINK_SOURCES.items():
+    for key, src in LINK_SOURCES.items():  # alles aus dem Marken-Speicher (Job «Marken sammeln»)
         for r in src["collect"](views, codes, names, now):
             r.setdefault("actions", [])
             rows.append(dict(r, source=src["label"], sourceKey=key))
     foreign, sources = foreign_links(views, now)
-    rows += foreign
+    krows, ksources = kiosk_link_rows(now)
+    rows += foreign + krows + zip_link_rows(views, now) + up_link_rows(views, now)
+    sources = dict(sources, **ksources)
     rows.sort(key=lambda r: (r["days"] is None, r["days"] or 0, r["what"].lower()))
     lk = load_likes()
     ov_codes = {k[5:] for k in list(views) + list(lk) if k.startswith("code:")}
@@ -5669,13 +7865,140 @@ def list_links():
                   "lastView": (views.get("code:" + c) or {}).get("last", ""),
                   "likes": len((lk.get("code:" + c) or {}).get("likers") or [])} for c in ov_codes if c in codes]
     return {"links": rows, "views": bool(views), "overviews": sorted(overviews, key=lambda o: -o["views"]),
-            "sources": dict({"immich": {"label": "Immich", "ok": True}}, **sources)}
+            "sources": dict({"immich": store_src_state("Immich", True, STORE.meta("immich"))}, **sources), "store": store_state()}
+
+
+# Marken-Speicher: Job «Marken sammeln» holt Immich, die Marken und die Kioske im Hintergrund; Geteilte Links, Statistik
+# und Startseite lesen nur noch den Speicher. «Jetzt synchronisieren» startet den Job von Hand.
+_store_first_lock = threading.Lock()
+_store_force = {"albums": False}
+
+
+def collect_all():
+    """Ein Sammellauf: Immich, alle Marken und alle Kioske parallel in den Speicher. Fehler einer Quelle = Fehler im Lauf."""
+    t0, out = time.time(), {}
+
+    def run_immich():
+        try:
+            out["immich"] = immich_collect(albums=_store_force["albums"])  # von Hand: Fotozahlen auch frisch
+            _store_force["albums"] = False
+        except Exception as e:  # noqa: BLE001
+            STORE.fail("immich", getattr(e, "status", 0) or 0)
+            out["immich_err"] = str(e)[:200]
+    ti = threading.Thread(target=run_immich, daemon=True)
+    ti.start()
+    brands = fetch_brands()
+    for s, data in brands:
+        brand_store(s, data)
+    foreign_rows(brands, load_views(), datetime.now(timezone.utc))  # Likes der Marken ein Jahr behalten (Entscheid 79)
+    kio = kiosk_stats()  # schreibt den letzten guten Stand in kiosk_stats.json
+    for s, data in kio:
+        if not s["paused"] and s["url"] and s["key"]:
+            if data is not None:
+                STORE.put("kiosk:" + s["id"], None)
+            else:
+                STORE.fail("kiosk:" + s["id"])
+    ti.join()
+    grey = ([s["name"] for s, d in brands if d is None] if SHARES_ON else []) + \
+        [s["label"] for s, d in kio if d is None and not s["paused"] and s["url"] and s["key"]]
+    errors = [f"Immich: {out['immich_err']}"] if "immich_err" in out else []
+    errors += [f"«{x}» nicht erreichbar" for x in grey]
+    n = 1 + len(brands) + len(kio)
+    STORE.put("collect", {"secs": round(time.time() - t0, 1), "sources": n, "grey": grey})
+    summary = f"{n} Quellen" + (f", {len(grey)} ausgegraut ({', '.join(grey)})" if grey else "") + \
+        (f", {out['immich']} Immich-Links" if "immich" in out else "")
+    return {"summary": summary, "errors": errors}
+
+
+def store_first():
+    """Erster Aufruf ohne Speicher: einmal live sammeln (andere Anfragen warten darauf)."""
+    with _store_first_lock:
+        if (STORE.data("immich") or {}).get("links") is None:
+            collect_all()
+            if (STORE.data("immich") or {}).get("links") is None:
+                raise ImmichError("Immich nicht erreichbar, noch kein Stand gesammelt")
+
+
+def store_state(key="collect"):
+    """Stand für die Kopfzeile: at = Ende des letzten Sammellaufs, running, every (min), old = älter als 3 Takte."""
+    st = JOBS.state.get(key) or {}
+    m = STORE.meta("collect") if key == "collect" else None
+    at = (m or {}).get("at") or ""
+    if key != "collect":
+        at = max([(STORE.meta("proto:" + s["src"]) or {}).get("tried") or "" for s in protocol_sources()] or [""])
+    every = JOBS.every(key) if key in JOBS.jobs else 0
+    return {"job": key, "at": at, "running": bool(st.get("running")), "every": every,
+            "old": bool(at and every and _age(at) > 3 * every * 60)}
+
+
+JOBS.add("collect", "Marken sammeln", "Holt die Links aus Immich, allen Marken und Kiosken in den Speicher. Geteilte Links, "
+         "Statistik und Startseite zeigen diesen Stand; «Jetzt synchronisieren» startet ihn von Hand.", lambda: collect_all(), switch=False)
+JOBS.cfg["every"].setdefault("collect", int(os.environ.get("STORE_SYNC_MIN", "10") or 0))  # Tests: 0 = nur von Hand
+JOBS.add("protocol", "Protokoll sammeln", "Holt die neuen Protokoll-Einträge aller Marken, Kioske und von Events "
+         "(90 Tage) für «Protokoll aller Quellen».", job_protocol, switch=False)
+JOBS.cfg["every"].setdefault("protocol", int(os.environ.get("STORE_PROTOCOL_MIN", "15") or 0))
+STORE_JOBS = ("collect", "protocol")
+
+
+def store_sync(b):
+    """POST /api/store/sync {"job": collect|protocol}: Job von Hand starten; läuft er schon, kein zweiter Start."""
+    key = b.get("job") or "collect"
+    if key not in STORE_JOBS:
+        raise ValueError("job: collect oder protocol")
+    if JOBS.paused(key):  # pausierter Job läuft nie → 409
+        raise jobmod.JobPaused("Dieser Job ist pausiert. Zuerst «Fortsetzen» wählen.")
+    if key == "collect":
+        _store_force["albums"] = True
+    if not JOBS.state[key]["running"]:
+        JOBS.run_now(key, "von Hand")
+    return store_state(key)
+
+
+def zip_link_rows(views, now):
+    """ZIP-Downloads als Zeilen in Geteilte Links (Roger 1.0.203), Quelle «ZIP-Download». Ändern über /api/zip, nicht
+    über die Link-Aktionen (actions leer); lkOpen zeigt dafür die ZIP-Felder."""
+    rows, today = [], datetime.now().astimezone().date()
+    for z in ZIPS.rows():
+        expired = z["status"] == "expired" or zipdl.is_expired(z)
+        rows.append({"id": "zip:" + z["id"], "zip": z["id"], "type": "ZIP", "what": z["title"], "item": "", "albumId": "", "thumb": "",
+                     "preview": "", "count": z["count"], "slug": "", "code": "", "person": "", "url": zip_url(z),
+                     "expires": z["day"] or "", "days": (date.fromisoformat(z["day"]) - today).days if z.get("day") else None,
+                     "expired": expired, "password": True, "dl": True, "meta": False, "off": z["off"], "offSince": z.get("offSince") or "",
+                     "validFrom": None, "pending": False, "managed": "", "origin": "Smart Albums",
+                     "views": z.get("downloads") or 0, "lastView": z.get("last") or "", "viewDays": False, "likes": None, "likeDays": False,
+                     "title": z["title"], "created": (z.get("created") or "")[:10], "createdAt": z.get("created") or "",
+                     "protection": ["Passwort"], "owner": "Smart Albums", "open": "", "openLabel": "", "actions": [],
+                     "status": z["status"], "source": "ZIP-Download", "sourceKey": "zip"})
+    return rows
+
+
+def up_link_rows(views, now):
+    """Upload-Bereiche als Zeilen in Geteilte Links, Quelle «Upload-Bereich». Ändern über /api/uploads (actions leer)."""
+    rows, today = [], datetime.now().astimezone().date()
+    for u in UPLOADS.rows():
+        v = views.get("up:" + u["id"]) or {}
+        rows.append({"id": "up:" + u["id"], "upload": u["id"], "type": "Upload", "what": u["title"], "item": "", "albumId": "",
+                     "thumb": "", "preview": "", "count": u["files"], "slug": "", "code": "", "person": "", "url": up_url(u),
+                     "expires": u["day"] or "", "days": (date.fromisoformat(u["day"]) - today).days if u.get("day") else None,
+                     "expired": u["expired"], "password": bool(u["pw"]), "dl": False, "meta": False, "off": u["off"],
+                     "offSince": u.get("offSince") or "", "validFrom": None, "pending": False, "managed": "", "origin": "Smart Albums",
+                     "views": v.get("views", 0), "lastView": v.get("last", ""), "viewDays": False, "likes": None, "likeDays": False,
+                     "title": u["title"], "created": (u.get("created") or "")[:10], "createdAt": u.get("created") or "",
+                     "protection": ["Passwort"] if u["pw"] else [], "owner": "Smart Albums", "open": "", "openLabel": "",
+                     "actions": [], "bytes": u["bytes"], "source": "Upload-Bereich", "sourceKey": "upload"})
+    return rows
 
 
 def find_link(link_id):
+    """Einen Immich-Link live holen (GET /shared-links/<id>), nie aus dem Speicher: Aktionen ändern immer den echten Stand."""
     check_id(link_id)
-    x = next((x for x in api("GET", "/shared-links") if x["id"] == link_id), None)
-    if not x:
+    try:
+        x = api("GET", f"/shared-links/{link_id}")
+    except ImmichError as e:
+        if is_not_found(e) or e.status in (400, 404):
+            raise ValueError("Link nicht gefunden")
+        raise
+    if not isinstance(x, dict) or x.get("id") != link_id:
         raise ValueError("Link nicht gefunden")
     return x
 
@@ -5860,6 +8183,7 @@ def link_on(link_id, days=30):
 
 
 LINK_BULK = {"until", "extend", "dl", "meta", "pw", "off", "on", "delete"}
+LINK_BULK_LABEL = {"extend": "verlängert", "pw": "Passwort geändert", "off": "deaktiviert", "on": "wieder aktiviert", "delete": "gelöscht"}
 
 
 def links_bulk(ids, action, b):
@@ -5881,6 +8205,28 @@ def links_bulk(ids, action, b):
             continue
         acts = r.get("actions") or []
         try:
+            if r.get("type") == "ZIP":  # ZIP-Downloads (1.0.203): verlängern 7/30, Passwort, aus/ein, löschen
+                zid = r["zip"]
+                if action == "extend" and b.get("days") in (7, 30) and not r.get("expired"):
+                    ZIPS.extend(zid, b["days"])
+                elif action == "pw" and (b.get("password") or "").strip():
+                    if len(b["password"].strip()) < 6:
+                        skip(r, "ZIP-Passwort: mindestens 6 Zeichen")
+                        continue
+                    ZIPS.set_password(zid, b["password"])
+                elif action in ("off", "on"):
+                    if bool(r.get("off")) == (action == "off"):
+                        skip(r, "schon deaktiviert" if action == "off" else "nicht deaktiviert")
+                        continue
+                    ZIPS.set_off(zid, action == "off")
+                elif action == "delete":
+                    ZIPS.delete(zid)
+                else:
+                    skip(r, "ZIP-Download kann das nicht")
+                    continue
+                act(f"ZIP-Download «{r['what']}»: {LINK_BULK_LABEL.get(action, action)}")
+                done += 1
+                continue
             if r.get("type") == "FOREIGN":
                 need = {"until": "expiry", "extend": "expiry", "dl": "dl", "meta": "meta", "pw": "pw",
                         "off": "off", "on": "off", "delete": "revoke"}[action]
@@ -6231,10 +8577,8 @@ function tmSync(){const x=tm.dataset[document.documentElement.dataset.theme==='d
 tm.onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';
 document.documentElement.dataset.theme=t;try{localStorage.setItem('albenTheme',t)}catch(e){}tmSync()};tmSync();"""
 # Hell/Dunkel schon im <head> setzen (gespeicherte Wahl, sonst hell, Entscheid 82), damit nichts aufblitzt
-# Umami (data-before-send): nur der Pfad der Marke, nie der Code, auch nicht im Referrer
 OVERVIEW_THEME_JS = """let t;try{t=localStorage.getItem('albenTheme')}catch(e){}
-document.documentElement.dataset.theme=t==='dark'?'dark':'light';
-window.saUmami=(k,p)=>{if(p){p.url='/s/';const r=p.referrer||'',i=Math.max(r.indexOf('/s/'),r.indexOf('/share/'));if(i>=0)p.referrer=r.slice(0,r.indexOf('/',i+1)+1)}return p};"""
+document.documentElement.dataset.theme=t==='dark'?'dark':'light';"""
 # Like (Entscheid 78): Besucher-Kennung 16 Byte hex in localStorage, Header X-Visitor; optimistisch zeichnen, bei Fehler zurück
 OVERVIEW_LIKE_JS = """(()=>{const b=document.getElementById('lk');if(!b)return;const h=b.querySelector('.h'),k=b.querySelector('.k');
 let id='';try{id=localStorage.getItem('smartVisitor')||'';if(!/^[A-Za-z0-9_-]{8,64}$/.test(id)){const a=new Uint8Array(16);
@@ -6248,11 +8592,11 @@ function send(m,body){return fetch(u,{method:m,headers:{'X-Visitor':id,'Content-
 draw();if(!id){b.disabled=true;return}
 send('GET').then(j=>{n=j.likes;on=j.liked;draw()}).catch(()=>{});
 b.onclick=()=>{const o=[n,on];on=!on;n=Math.max(0,n+(on?1:-1));draw(on);
-send('POST',JSON.stringify({on})).then(j=>{n=j.likes;on=j.liked;draw()}).catch(()=>{[n,on]=o;draw()})}})();"""
+if(on&&window.hp)hp.track('Like');send('POST',JSON.stringify({on})).then(j=>{n=j.likes;on=j.liked;draw()}).catch(()=>{[n,on]=o;draw()})}})();"""
 OVERVIEW_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src {origin} 'self'; script-src "
                 + (f"{UMAMI_ORIGIN} " if UMAMI_LINKS else "")
-                + " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'"
-                           for s in (OVERVIEW_THEME_JS, OVERVIEW_JS, OVERVIEW_LIKE_JS))
+                + " ".join(csp_hash(s) for s in (OVERVIEW_THEME_JS, OVERVIEW_JS, OVERVIEW_LIKE_JS)
+                           + ((HP_UMAMI_JS,) if UMAMI_LINKS else ()))
                 + "; connect-src 'self'" + (f" {UMAMI_ORIGIN}" if UMAMI_LINKS else ""))
 # Dunkel wie Puzzle (Entscheid 82): Hintergrund #16191b, Leiste rgba(20,22,24,.6), Rand rgba(255,255,255,.3), Links der Fusszeile #ccc
 OVERVIEW_DARK = ("--bg:#16191b;--fg:#e5e5e5;--mut:#9ca3af;--pri:#adcbfa;--soft:#25292c;--row:#1c1f21;--line:#2f3336;--ph:#2a2e31;"
@@ -6357,7 +8701,7 @@ def object_items(objs, base):
         if o.get("from"):  # gesperrt bis «Gültig ab»: ausgegraut, ohne Link und ohne Bild (Entscheid 39)
             label, a, img = f"ab {de_date(o['from'])}", '<a class="wait" aria-disabled="true">', '<span class="ph">–</span>'
         else:
-            a = f'<a href="{base}/s/{s}" data-umami-event="Datei" data-umami-event-album="{html.escape(t)}">'
+            a = f'<a href="{base}/s/{s}">'
             # mit Passwort kein Bild: Immich prüft das Passwort bei ?slug= nicht, Asset-ID und Bild blieben sonst offen
             img = ('<span class="ph">🔒</span>' if o.get("password") else
                    f'<img loading="lazy" alt="" src="{base}/api/assets/{urllib.parse.quote(o["thumb"])}/thumbnail?slug={s}">{pl}')
@@ -6384,14 +8728,14 @@ def overview_page(code, albums, objs=None, lang="de"):
         num = lambda d: d.replace("-", "")  # noqa: E731
         cnt = m.get("count") or 0
         label = f"{cnt:,}".replace(",", "'") + (" Element" if cnt == 1 else " Elemente")
-        a = f'<a href="{base}/s/{s}" data-umami-event="Album" data-umami-event-album="{html.escape(t)}">'
+        a = f'<a href="{base}/s/{s}">'
         if m.get("from"):  # gesperrt bis «Gültig ab»: ausgegraut, ohne Link und ohne Bild (Entscheid 39)
             a, img, label = '<a class="wait" aria-disabled="true">', '<span class="ph">–</span>', f"ab {de_date(m['from'])}"
         items.append(f'<li data-t="{html.escape(t)}" data-n="{cnt}" data-e="{num(m.get("end", ""))}" '
                      f'data-s="{num(m.get("start", ""))}">{a}{img}<span class="t">{html.escape(t)}</span>'
                      f'<span class="d">{date_range(m.get("start"), m.get("end"))}</span><span class="c">{label}</span>'
                      f'<span class="e">{de(m.get("end", ""))}</span><span class="o">{de(m.get("start", ""))}</span></a></li>')
-    # Bild der Person (unter „Personen“ gewählt) über dem Titel, rechts daneben ihr Name;
+    # Bild der Person (unter «Personen» gewählt) über dem Titel, rechts daneben ihr Name;
     # das Bild kommt über diesen Port, nicht über Immich
     pic, name = load_pics().get(code, {}), overview_name(code, albums)
     img = f'<img alt="" src="/s/{urllib.parse.quote(code)}/{PIC_PATH}">' if pic_url(pic) else ""
@@ -6403,7 +8747,7 @@ def overview_page(code, albums, objs=None, lang="de"):
                            likes=overview_likes(code)["likes"], footer=footer_html(lang),
                            **dict(zip(("lk0", "lk1", "lkn"), LIKE_TEXT.get(lang, LIKE_TEXT["de"]))),
                            **dict(zip(("tmd", "tml"), THEME_TEXT.get(lang, THEME_TEXT["de"]))),
-                           theme=OVERVIEW_THEME_JS, dark=OVERVIEW_DARK, umami=umami_tag(UMAMI_LINKS, tag=UMAMI_TAG_LINKS, before_send="saUmami"))
+                           theme=OVERVIEW_THEME_JS, dark=OVERVIEW_DARK, umami=umami_tags(UMAMI_LINKS, "/link/", inline=True))
 
 
 PIC_PATH = "_bild"
@@ -6422,7 +8766,7 @@ def overview_og(code, albums, name, files=0):
 
 
 def overview_name(code, albums):
-    """Name über der Übersicht: eigener Name, sonst die verknüpfte Immich-Person, sonst „Person - X“ aus
+    """Name über der Übersicht: eigener Name, sonst die verknüpfte Immich-Person, sonst «Person - X» aus
     dem Albumtitel. Nie Code oder Albumtitel."""
     name = load_rcpt().get(code, "").strip()
     pid = person_rec(code).get("person") or (load_pics().get(code) or {}).get("person")
@@ -6471,9 +8815,11 @@ class LinkHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def reply(self, code, body="", location=None, csp="default-src 'none'; style-src 'unsafe-inline'"):
+    def reply(self, code, body="", location=None, csp="default-src 'none'; style-src 'unsafe-inline'", cookie=None):
         data = body.encode()
         self.send_response(code)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         if location:
             self.send_header("Location", location)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -6486,9 +8832,9 @@ class LinkHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def hint(self, code, page, grund, kind="s"):
-        """Hinweisseite eines Links (kein Inhalt, kein eigener Zähler), mit Umami-Meldung und passender CSP."""
-        return self.reply(code, hint_html(page, grund, kind), **({"csp": WAIT_CSP} if UMAMI_LINKS else {}))
+    def hint(self, code, title, body, grund):
+        """Hinweisseite eines Links (kein Inhalt, kein eigener Zähler) als Karte, mit Umami-Meldung und passender CSP."""
+        return self.reply(code, hint_html(title, body, grund), csp=WAIT_CSP)
 
     def link_parts(self):
         """Pfadteile der Anfrage; http.server liest die Anfragezeile als Latin-1, Umlaute im Code kommen roh oder als %C3%B6."""
@@ -6497,8 +8843,8 @@ class LinkHandler(BaseHTTPRequestHandler):
 
     def blocked(self):
         """Sperre nach zu vielen Fehlversuchen (429): gehört zum Fall Passwort (Entscheid 52), Umami nur auf Seiten."""
-        page = PAGE.format(title="Zu viele Versuche", body="<p>Bitte später nochmals versuchen.</p>")
-        return self.hint(429, page, "passwort") if is_hint_page(self.link_parts()) else self.reply(429, page)
+        t, b = "Zu viele Versuche", "<p>Bitte später nochmals versuchen.</p>"
+        return self.hint(429, t, b, "passwort") if is_hint_page(self.link_parts()) else self.reply(429, PAGE.format(title=t, body=b))
 
     def pixel(self):
         data = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
@@ -6532,9 +8878,11 @@ class LinkHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def jsend(self, code, obj):
+    def jsend(self, code, obj, cookie=None):
         data = json.dumps(obj).encode()
         self.send_response(code)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -6590,14 +8938,13 @@ class LinkHandler(BaseHTTPRequestHandler):
                 except (ImmichError, OSError) as e:
                     log(f"Gültig ab prüfen: {e}"[:300])
                     frm = ""
-                return self.script(f"location.replace({json.dumps('/og/wait/' + urllib.parse.quote(ref))});" if frm else "")
+                return self.script(f"location.replace({json.dumps('/og/wait/' + urllib.parse.quote(ref))});" if frm else SHARE_TRACK_JS)
             if len(parts) == 3 and parts[:2] == ["og", "wait"]:
                 ref = parts[2]
                 frm = ref_pending(ref)
                 kind = "share" if ref in _ref_cache.get("keys", ()) else "s"
                 if frm:  # Umami ja, eigener Aufrufzähler nein (zählt erst den gültigen Link)
-                    return self.reply(200, wait_page(frm, auth_lang(self.headers), kind),
-                                      **({"csp": WAIT_CSP} if UMAMI_LINKS else {}))  # wait_page setzt grund selbst
+                    return self.reply(200, wait_page(frm, auth_lang(self.headers), kind), csp=WAIT_CSP)  # wait_page setzt grund selbst
                 if link_by_ref(ref):  # inzwischen gültig: zurück zum Link
                     return self.reply(302, location=f"{SHARE_URL}/{kind}/{urllib.parse.quote(ref)}")
             if len(parts) == 3 and parts[:2] == ["og", "v"] and parts[2].endswith(".gif"):
@@ -6614,10 +8961,10 @@ class LinkHandler(BaseHTTPRequestHandler):
             if c and len(parts) >= 2 and len(parts) <= 3:
                 gate = self.ov_gate(parts[1])
                 if gate == "off":
-                    page = PAGE.format(title="Nicht mehr verfügbar", body="<p>Diese Seite ist nicht mehr verfügbar.</p>")
-                    return self.hint(403, page, "nicht-aktiv") if len(parts) == 2 else self.reply(404, page)
+                    t, b = "Nicht mehr verfügbar", "<p>Diese Seite ist nicht mehr verfügbar.</p>"
+                    return self.hint(403, t, b, "nicht-aktiv") if len(parts) == 2 else self.reply(404, PAGE.format(title=t, body=b))
                 if gate == "pw" and len(parts) == 2:
-                    return self.hint(200, PAGE.format(title="Passwort", body=OV_FORM.format(err="")), "passwort")
+                    return self.hint(200, "Passwort", OV_FORM.format(err=""), "passwort")
                 if gate == "pw" and parts[2] in (PIC_PATH, OG_PATH):
                     return self.reply(404, PAGE.format(title="Nicht gefunden", body="<p>Kein Bild.</p>"))
             if c and len(parts) == 2:
@@ -6647,6 +8994,10 @@ class LinkHandler(BaseHTTPRequestHandler):
                     return self.image(*img)
                 if img is False:  # echter Link mit Passwort oder ohne Fotos: kein Durchprobieren, nur kein Bild
                     return self.reply(404, PAGE.format(title="Nicht gefunden", body="<p>Kein Bild.</p>"))
+            if len(parts) in (3, 4) and parts[:2] == ["og", "zip"]:
+                return self.zip_get(parts)
+            if len(parts) in (3, 4, 5) and parts[:2] == ["og", "up"]:
+                return self.up_get(parts)
             target = c and c["slugs"].get(parts[2])
             if target:
                 return self.reply(302, location=f"{SHARE_URL}/s/{urllib.parse.quote(target)}")
@@ -6655,14 +9006,254 @@ class LinkHandler(BaseHTTPRequestHandler):
             parts = []
         if self.path.startswith(("/s/", "/og/")):
             note_fail(ip)
-        page = PAGE.format(title="Nicht gefunden", body="<p>Dieser Link ist nicht (mehr) gültig.</p>")
+        t, b = "Nicht gefunden", "<p>Dieser Link ist nicht (mehr) gültig.</p>"
         if parts == ["s"]:
-            return self.hint(404, page, "basis")
+            return self.hint(404, t, b, "basis")
         if is_hint_page(parts):
-            return self.hint(404, page, "ungueltig")
-        self.reply(404, page)
+            return self.hint(404, t, b, "ungueltig")
+        self.reply(404, PAGE.format(title=t, body=b))
 
     do_HEAD = do_GET
+
+    def zip_unlocked(self, rec):
+        name, val = zip_cookie(rec)
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name and hmac.compare_digest(v, val):
+                return True
+        return False
+
+    def zip_get(self, parts):
+        """/og/zip/<Token>: Seite mit Passwort bzw. Knopf, /og/zip/<Token>/dl: die Datei (mit Range). Abgelaufen: 404 ohne Sperre."""
+        lang, token = auth_lang(self.headers), parts[2]
+        rec = ZIPS.by_token(token)
+        if not rec:
+            if ZIPS.is_off(token):
+                return self.reply(403, zip_gone_page(lang, off=True), csp=ZIP_CSP)
+            if ZIPS.known(token):
+                return self.reply(404, zip_gone_page(lang, expired=True), csp=ZIP_CSP)
+            note_fail(self.headers.get("X-Real-IP") or self.client_address[0])
+            return self.reply(404, zip_gone_page(lang), csp=ZIP_CSP)
+        ok = self.zip_unlocked(rec)
+        if len(parts) == 3 or parts[3] != "dl" or not ok:
+            if len(parts) == 4 and parts[3] in ("dl", "start"):
+                if ok:  # /start: gleich nach dem Passwort, Download startet von selbst
+                    return self.reply(200, zip_page(rec, lang, True, start=True), csp=ZIP_CSP)
+                return self.reply(303, location=f"/og/zip/{token}")
+            if len(parts) == 4:
+                return self.reply(404, zip_gone_page(lang), csp=ZIP_CSP)
+            count_view("zip:" + rec["id"], self.headers.get("X-Real-IP") or self.client_address[0], self.headers.get("User-Agent") or "")
+            return self.reply(200, zip_page(rec, lang, ok), csp=ZIP_CSP)
+        return self.zip_send(rec)
+
+    def zip_send(self, rec):
+        path = ZIPS.path(rec)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            return self.reply(404, zip_gone_page(auth_lang(self.headers)), csp=ZIP_CSP)
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            start, end = 0, size - 1
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            partial = bool(m and (m.group(1) or m.group(2)))
+            if partial:
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                else:
+                    start = max(0, size - int(m.group(2)))
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            name = re.sub(r"[^\w .()-]+", "_", rec["title"], flags=re.ASCII).strip(" ._") or "Fotos"
+            self.send_response(206 if partial else 200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}.zip"; '
+                             f"filename*=UTF-8''{urllib.parse.quote(rec['title'][:100])}.zip")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            if start == 0:
+                ZIPS.count_download(rec["id"])
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    b = f.read(min(zipdl.CHUNK, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+            except (ConnectionError, OSError):
+                pass  # Abbruch beim Besucher; Browser setzt mit Range fort
+
+    def zip_post(self, token, pw):
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        lang, rec = auth_lang(self.headers), ZIPS.by_token(token)
+        if not rec:
+            if ZIPS.is_off(token):
+                return self.reply(403, zip_gone_page(lang, off=True), csp=ZIP_CSP)
+            known = ZIPS.known(token)
+            if not known:
+                note_fail(ip)
+            return self.reply(404, zip_gone_page(lang, expired=known), csp=ZIP_CSP)
+        if zipdl.check_pw(rec["pwHash"], pw):
+            name, val = zip_cookie(rec)
+            path = f"/og/zip/{token}"
+            self.send_response(303)
+            self.send_header("Location", path + "/start")  # Seite «Download startet automatisch» mit Link
+            self.send_header("Set-Cookie", f"{name}={val}; Path={path}; Max-Age={ZIP_COOKIE_SEC}; HttpOnly; SameSite=Lax"
+                             + ("; Secure" if SHARE_URL.startswith("https") else ""))
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        note_fail(ip)
+        return self.reply(401, zip_page(rec, lang, False, err=True), csp=ZIP_CSP)
+
+    def up_unlocked(self, rec):
+        if not rec.get("pwHash"):
+            return True
+        name, val = up_cookie(rec)
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name and hmac.compare_digest(v, val):
+                return True
+        return False
+
+    def up_dev(self, rec):
+        """(Geräte-ID, Set-Cookie oder None): vorhandener Schlüssel aus dem Cookie, sonst ein neuer (nur dieses Gerät, nur dieser Bereich)."""
+        name = up_dev_name(rec)
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name and up_dev_id(rec, v):
+                return up_dev_id(rec, v), None
+        key = secrets.token_hex(16)
+        return up_dev_id(rec, key), (f"{name}={key}; Path=/og/up/{rec['token']}; Max-Age={UP_DEV_SEC}; HttpOnly; SameSite=Lax"
+                                     + ("; Secure" if SHARE_URL.startswith("https") else ""))
+
+    def up_rec(self, token, api_call):
+        """Bereich zum Token oder Antwort schon gesendet (None). Unbekannt = Fehlversuch, abgelaufen/aus = ohne Sperre."""
+        lang, rec = auth_lang(self.headers), UPLOADS.find(token)
+        if rec and UPLOADS.is_open(rec):
+            return rec
+        if not rec:
+            note_fail(self.headers.get("X-Real-IP") or self.client_address[0])
+        if api_call:
+            self.jsend(410 if rec else 404, {"error": up_text("Upload abgelaufen", lang) if rec else "Nicht gefunden"})
+        else:
+            self.reply(403 if rec and rec.get("off") else 404, up_gone_page(lang, off=bool(rec and rec.get("off"))), csp=UP_CSP)
+        return None
+
+    def up_get(self, parts):
+        """/og/up/<Token>: Gästeseite (bzw. Passwort); /og/up/<Token>/status/<ID>: Stand eines angefangenen Uploads."""
+        rec = self.up_rec(parts[2], len(parts) > 3)
+        if not rec:
+            return
+        if len(parts) == 3:
+            ok = self.up_unlocked(rec)
+            count_view("up:" + rec["id"], self.headers.get("X-Real-IP") or self.client_address[0], self.headers.get("User-Agent") or "")
+            return self.reply(200, up_page(rec, auth_lang(self.headers), ok), csp=UP_CSP, cookie=self.up_dev(rec)[1] if ok else None)
+        if parts[3] == "mine" and self.up_unlocked(rec):
+            dev = self.up_dev(rec)[0] if up_dev_name(rec) in (self.headers.get("Cookie") or "") else ""
+            mine = UPLOADS.mine(rec, dev)
+            if len(parts) == 4:
+                return self.jsend(200, {"items": mine})
+            if len(parts) == 5 and any(f["id"] == parts[4] for f in mine):
+                return self.image(*up_thumb(rec["id"], parts[4]))
+            return self.jsend(404, {"error": "Nicht gefunden"})
+        if len(parts) == 5 and parts[3] == "status" and self.up_unlocked(rec):
+            try:
+                return self.jsend(200, UPLOADS.status(rec, parts[4]))
+            except KeyError:
+                return self.jsend(404, {"error": "Bitte neu laden"})
+        return self.jsend(404, {"error": "Nicht gefunden"})
+
+    def up_post(self, parts):
+        """Gäste-Upload: /start {guest,name,size,run,modified}, /put/<ID>?at=N (roher Teil), /done {guest,run}.
+        Nur gleiche Herkunft und nach dem Passwort (Cookie). Antworten ohne Asset- oder Datei-IDs aus Immich."""
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        rec = self.up_rec(parts[2], True)
+        if not rec:
+            return
+        lang = auth_lang(self.headers)
+        origin = self.headers.get("Origin")
+        # NPM leitet mit interner Adresse weiter (Host = <Server>:<Port>): öffentliche Namen gelten auch
+        own = {self.headers.get("Host") or "", self.headers.get("X-Forwarded-Host") or "",
+               urllib.parse.urlparse(SHARE_URL).netloc, urllib.parse.urlparse(PUBLIC_URL).netloc} - {""}
+        if origin and urllib.parse.urlparse(origin).netloc not in own:
+            return self.jsend(403, {"error": "Nicht erlaubt"})
+        if not self.up_unlocked(rec):
+            note_fail(ip)
+            return self.jsend(403, {"error": up_text("Bitte neu laden", lang)})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        try:
+            if len(parts) == 5 and parts[3] == "put":
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                try:
+                    at = int((q.get("at") or ["x"])[0])
+                except ValueError:
+                    return self.jsend(400, {"error": "at fehlt"})
+                return self.jsend(200, UPLOADS.put(rec, parts[4], at, self.rfile, length))
+            if len(parts) != 4 or parts[3] not in ("start", "done") or not 0 < length <= 4096:
+                return self.jsend(404, {"error": "Nicht gefunden"})
+            try:
+                b = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            except ValueError:
+                b = None
+            if not isinstance(b, dict):
+                return self.jsend(400, {"error": "Fehler"})
+            if parts[3] == "start":
+                dev, cookie = self.up_dev(rec)
+                res = UPLOADS.start(rec, b.get("guest"), b.get("name"), b.get("size"), b.get("run"), b.get("modified"), dev)
+                res["kind"] = upmod.kind_of(os.path.splitext(upmod.file_name(b.get("name")))[1].lower())
+                return self.jsend(200, res, cookie=cookie)
+            guest = upmod.clean_name(b.get("guest"))
+            photos, videos, _ = UPLOADS.finish(rec, guest, b.get("run"))
+            if photos or videos:
+                up_notify(rec, guest, photos, videos)
+            return self.jsend(200, {"ok": True})
+        except KeyError:
+            return self.jsend(404, {"error": up_text("Bitte neu laden", lang)})
+        except ValueError as e:
+            code = e.args[1] if len(e.args) > 1 and isinstance(e.args[1], int) else 400
+            if code == 409 and str(e.args[0]).isdigit():
+                return self.jsend(409, {"offset": int(e.args[0])})
+            msg = str(e.args[0])
+            return self.jsend(code, {"error": up_text(msg, lang) if msg in UP_EN else msg})
+
+    def up_login(self, token, pw):
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        rec = self.up_rec(token, False)
+        if not rec:
+            return
+        if not rec.get("pwHash") or zipdl.check_pw(rec["pwHash"], pw):
+            name, val = up_cookie(rec)
+            path = f"/og/up/{token}"
+            self.send_response(303)
+            self.send_header("Location", path)
+            self.send_header("Set-Cookie", f"{name}={val}; Path={path}; Max-Age={UP_COOKIE_SEC}; HttpOnly; SameSite=Lax"
+                             + ("; Secure" if SHARE_URL.startswith("https") else ""))
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        note_fail(ip)
+        return self.reply(401, up_page(rec, auth_lang(self.headers), False, err=True), csp=UP_CSP)
 
     def ov_gate(self, code):
         """Übersicht einer Person (1.0.109): "off" = deaktiviert, "pw" = Passwort nötig, "" = frei."""
@@ -6688,8 +9279,14 @@ class LinkHandler(BaseHTTPRequestHandler):
             parts = [x for x in urllib.parse.unquote(raw).split("/") if x]
             if self.is_like(parts):
                 return self.like_route(parts)
+            if len(parts) in (4, 5) and parts[:2] == ["og", "up"]:
+                return self.up_post(parts)
             n = min(int(self.headers.get("Content-Length") or 0), 4096)
             pw = (urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace")).get("pw") or [""])[0]
+            if len(parts) == 3 and parts[:2] == ["og", "zip"]:
+                return self.zip_post(parts[2], pw)
+            if len(parts) == 3 and parts[:2] == ["og", "up"]:
+                return self.up_login(parts[2], pw)
             if len(parts) == 2 and parts[0] == "s" and code_albums(parts[1]) is not None:
                 rec = person_rec(parts[1])
                 if rec.get("pw") and not rec.get("off"):
@@ -6705,7 +9302,7 @@ class LinkHandler(BaseHTTPRequestHandler):
                         self.end_headers()
                         return
                     note_fail(ip)
-                    return self.hint(401, PAGE.format(title="Passwort", body=OV_FORM.format(err='<p style="color:#b91c1c">Passwort falsch.</p>')), "passwort")  # Entscheid 52
+                    return self.hint(401, "Passwort", OV_FORM.format(err='<p class="err">Passwort falsch.</p>'), "passwort")  # Entscheid 52
         except Exception:  # noqa: BLE001
             traceback.print_exc()
         note_fail(ip)
@@ -6723,7 +9320,13 @@ FAMILY_SETTINGS = FAMILY.settings or family.FamilySettings.from_env(log)  # fami
 FAMILY_LOGIN = family.FamilyLogin.from_env()
 # Anmeldesperre der Familie (Entscheid 33, docs/family-lockout.md in Mosaik): /family-state/login-fails.json
 auth.use_lockout(family.FamilyLockout.from_env(log))
-STATIC_JS = ("/i18n.js", "/texts.en.js", "/profile.js")
+STATIC_JS = ("/i18n.js", "/texts.en.js", "/profile.js", "/hp-umami.js", "/hp-jobs.js")  # hp-umami.js: Umami-Baustein (Verwaltung)
+# Umami-Board: Skript und Stil inline in board.html, deshalb Hash statt 'unsafe-inline'; Bilder nur vom eigenen Server
+BOARD_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+             "frame-ancestors 'none'; script-src {}")
+with open(os.path.join(HERE, "board.html"), encoding="utf-8") as _f:
+    BOARD_CSP = BOARD_CSP.format(" ".join(csp_hash(j) for j in re.findall(r"<script>(.*?)</script>", _f.read(), re.S)) or "'none'")
+STATIC_CSS = ("/hp-jobs.css",)  # hp-jobs: Baustein Jobs mit Monitor (1.0.179), byte-gleich in allen Marken
 CONTAINER_NAME = os.environ.get("CONTAINER_NAME", "").strip() or "immich-smart-albums"  # nur für den Hinweis auf /setup (container_name aus Compose)
 LOGIN_NAME = os.environ.get("LOGIN_NAME", "").strip()  # Anzeigename im Profil-Menü («Roger Heckly» → RH), leer = Benutzername
 BRAND_FILES = {n: ("image/svg+xml" if n.endswith(".svg") else "image/png") for n in (
@@ -6739,7 +9342,16 @@ LOGIN_WAIT_JS = ("(function(){var b=document.getElementById('go');var t=+b.datas
                  "b.textContent=lab+' ('+Math.floor(s/60)+':'+('0'+s%60).slice(-2)+')';setTimeout(f,250)}f()})()")
 # Safari zeigt die Anmeldeseite bei «Zurück» aus dem bfcache (1.0.103, Entscheid 42): neu laden, dann leitet der Server
 # angemeldet mit 303 in die App (ersetzt den Eintrag, kein neuer in der History)
-LOGIN_BACK_JS = "addEventListener('pageshow',function(e){if(e.persisted)location.reload()})"
+# 1.0.206: Ansicht (#jobs …) über die Anmeldung mitnehmen; der Anker geht beim Formular-POST sonst verloren
+LOGIN_BACK_JS = ("addEventListener('pageshow',function(e){if(e.persisted)location.reload()});"
+                 "(function(){var n=document.getElementById('next'),h=location.hash.slice(1);if(n&&!n.value&&/^[a-z0-9_-]{1,40}$/.test(h))n.value=h})()")
+LOGIN_NEXT_RE = re.compile(r"[a-z0-9_-]{1,40}")
+
+
+def login_next(v):
+    """Nur ein einfacher Anker der eigenen App, nie eine fremde Adresse"""
+    v = (v or "").strip()
+    return v if LOGIN_NEXT_RE.fullmatch(v) else ""
 AUTH_CSP = ("default-src 'none'; script-src " + " ".join("'sha256-" + base64.b64encode(hashlib.sha256(j.encode()).digest()).decode() + "'"
                                                        for j in (LOGIN_WAIT_JS, LOGIN_BACK_JS)) + "; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'")
 AUTH_PAGE = """<!doctype html><html lang="de"><head><meta charset="utf-8">
@@ -6823,12 +9435,12 @@ def auth_en(page):
     return page
 
 
-def login_page(err="", wait=0):
+def login_page(err="", wait=0, nxt=""):
     """wait: Sekunden gesperrt (Entscheid 33), dann Knopf aus mit Countdown"""
     e = f'<p class="err" id="err" role="alert">{html.escape(err)}</p>' if err else ""
     btn = (f'<button id="go" disabled data-wait="{int(wait)}">Anmelden</button><script>{LOGIN_WAIT_JS}</script>' if wait
            else '<button id="go">Anmelden</button>')
-    return AUTH_PAGE.format(title="Anmelden", body=f"""{e}<form method="post" action="/login">
+    return AUTH_PAGE.format(title="Anmelden", body=f"""{e}<form method="post" action="/login"><input type="hidden" id="next" name="next" value="{html.escape(login_next(nxt))}">
 <label for="u">Benutzer</label><input id="u" name="user" autocomplete="username" required autofocus>
 <label for="p">Passwort</label><input id="p" name="pw" type="password" autocomplete="current-password" required>
 <label for="c">Code aus der Authenticator-App</label><input id="c" name="code" inputmode="numeric" maxlength="7"
@@ -6971,13 +9583,14 @@ class Handler(BaseHTTPRequestHandler):
                     set_actor(LOGIN_NAME or AUTH.load()["user"])
                     protocol("Angemeldet")
                     fam = FAMILY_LOGIN.make_value(AUTH.load()["user"], auth.SESSION_HOURS / 24) if FAMILY_LOGIN.enabled else None
-                    self.page(303, location="/", cookie=token, family_value=fam)
+                    nxt = login_next(f.get("next", ""))
+                    self.page(303, location="/#" + nxt if nxt else "/", cookie=token, family_value=fam)
                     return True
                 wait = auth.blocked_for(ip)  # der 5. Fehlversuch sperrt sofort
             if wait:  # gleiche Meldung, ob der Benutzer existiert oder nicht
-                self.page(429, login_page(LOGIN_BLOCKED, wait), retry_after=wait)
+                self.page(429, login_page(LOGIN_BLOCKED, wait, f.get("next", "")), retry_after=wait)
             else:
-                self.page(401, login_page(LOGIN_WRONG))
+                self.page(401, login_page(LOGIN_WRONG, nxt=f.get("next", "")))
             return True
         if path == "/logout" and method == "POST":
             if auth.valid(self.session()):
@@ -7006,6 +9619,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/api/connect/"):  # Eigener Schlüssel statt Anmeldung
                 return self.connect(method, path)
+            if path == "/api/internal/person-groups":  # andere Marken: nur lesen, Bearer SMART_HUB_API_KEY statt Anmeldung
+                return self.internal_pgroups(method)
+            if path == "/api/internal/jobs" or path.startswith("/api/internal/jobs/"):  # Jobs-Hub (api 1), Bearer SMART_HUB_API_KEY
+                return self.internal_jobs(method, path, q)
+            if parts[:3] in (["api", "internal", "contacts"], ["api", "internal", "requests"]):  # Drehscheibe Kontakte, Schlüssel pro Marke
+                return self.internal_contacts(method, path, q)
+            if parts[:1] == ["board"] and len(parts) <= 3:  # Umami-Board (Prototyp): ohne Anmeldung, nur mit BOARD_KEY, sonst 404
+                return self.board(method, parts, q)
+            if parts[:2] == ["monitor", "view"] and len(parts) in (3, 4):  # Job Monitor: Nur-Lese-Ansicht (Token, nur LAN)
+                return self.monitor_view(method, parts)
             if method == "GET" and path in ("/smart-icon.png", "/favicon.ico"):  # Auch die Anmeldeseite braucht das Symbol
                 with open(os.path.join(HERE, "smart-icon.png"), "rb") as f:
                     return self.send(200, f.read(), "image/png", "public, max-age=86400")
@@ -7020,12 +9643,15 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path in STATIC_JS:  # Sprache und Profil-Menü der Verwaltung
                 with open(os.path.join(HERE, path[1:]), "rb") as f:
                     return self.send(200, f.read(), "text/javascript; charset=utf-8", "no-cache")
+            if method == "GET" and path in STATIC_CSS:
+                with open(os.path.join(HERE, path[1:]), "rb") as f:
+                    return self.send(200, f.read(), "text/css; charset=utf-8", "no-cache")
             if method == "GET" and path == "/api/auth/session":  # Profil-Kreis (profile.js): Initialen und «Angemeldet als …»
                 return self.send(200, {"enabled": True, "user": (AUTH.load() or {}).get("user", ""), "name": LOGIN_NAME})
             if method == "GET" and path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "index.html"), "rb") as f:
                     page = f.read().replace(b"{{PUBLIC_URL}}", html.escape(PUBLIC_URL).encode()).replace(
-                        b"{{VERSION}}", html.escape(VERSION).encode()).replace(b"{{UMAMI}}", umami_tag(UMAMI_ADMIN).encode()).replace(
+                        b"{{VERSION}}", html.escape(VERSION).encode()).replace(b"{{UMAMI}}", umami_tags(UMAMI_ADMIN, "/app/").encode()).replace(
                         b"{{EVENTS_ADMIN_URL}}", html.escape(EVENTS_ADMIN_URL).encode()).replace(
                         b"{{FEATURES}}", html.escape(json.dumps(features())).encode())
                 return self.send(200, page, "text/html; charset=utf-8")
@@ -7035,6 +9661,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, family_view())
             if method == "GET" and path == "/api/people":
                 return self.send(200, list_people())
+            if method == "GET" and path == "/api/people/counts":  # Anzahl Fotos für die Auswahl-Tabelle (Personen-Gruppen)
+                return self.send(200, people_counts())
+            if method == "GET" and path == "/api/person-groups":
+                return self.send(200, pgroups_admin())
+            if method == "POST" and path == "/api/person-groups":
+                return self.send(200, pgroup_create(self.body()))
+            if method == "PUT" and len(parts) == 3 and parts[:2] == ["api", "person-groups"]:
+                return self.send(200, pgroup_update(parts[2], self.body()))
+            if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "person-groups"]:
+                return self.send(200, pgroup_delete(parts[2]))
             if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "people"] and parts[3] == "thumb":
                 data, ctype = api("GET", f"/people/{check_id(parts[2])}/thumbnail", raw=True)
                 return self.send(200, data, ctype, cache="private, max-age=3600")
@@ -7051,6 +9687,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, list_links())
             if method == "GET" and path == "/api/stats":  # Statistik (Entscheid 92)
                 return self.send(200, stats_data())
+            if method == "GET" and path == "/api/protocol/all":  # Protokoll aller Marken und Kioske (1.0.172)
+                return self.send(200, protocol_all())
             if method == "GET" and path == "/api/protocol":
                 return self.send(200, {"entries": load_protocol(), "keep": PROTOCOL_KEEP})
             if method == "GET" and path == "/api/protocol.csv":
@@ -7139,7 +9777,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, delete_tag_rule(parts[2]))
                 if len(parts) == 4 and method == "POST" and parts[3] == "run":
                     get_tag_rule(parts[2])
-                    start_tag_rule(parts[2])
+                    start_tag_rule(parts[2], quiet=False)
                     return self.send(202, {"ok": True})
                 if len(parts) == 4 and method == "GET" and parts[3] == "blocked":
                     return self.send(200, tag_rule_blocked(parts[2], q.get("cursor", [""])[0] or None))
@@ -7218,10 +9856,28 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/gallery/sync":
                 GALLERY.start_sync()
                 return self.send(202, {"ok": True})
+            if method == "POST" and path == "/api/store/sync":
+                return self.send(200, store_sync(self.body()))
+            if method == "GET" and path == "/api/store":
+                k = q.get("job", ["collect"])[0]
+                return self.send(200, store_state(k if k in STORE_JOBS else "collect"))
             if method == "GET" and path == "/api/jobs":
                 return self.send(200, jobs_state())
             if method == "GET" and path == "/api/jobs/runs":
+                if (q.get("day") or q.get("since")):  # Job Monitor: ein Tag oder seit
+                    return self.send(200, JOBS.history(**JOBS.runs_query(q)))
                 return self.send(200, JOBS.history(q.get("job", [""])[0], min(300, int(q.get("n", ["100"])[0] or 100))))
+            if method == "GET" and path == "/api/jobs/days":
+                return self.send(200, JOBS.days(**JOBS.days_query(q)))
+            if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[2] in JOBS.jobs and parts[3] in ("pause", "at"):
+                b = self.body()
+                if parts[3] == "pause":  # Protokoll schreibt jobs.py (audit) mit dem angemeldeten Benutzer
+                    JOBS.set_paused(parts[2], b.get("paused"), actor())
+                else:
+                    JOBS.set_at(parts[2], b.get("at"), actor())
+                return self.send(200, jobs_state())
+            if parts[:2] == ["api", "monitor"]:
+                return self.monitor_api(method, parts)
             if method == "POST" and path == "/api/jobs/ntfy":
                 url = (self.body().get("url") or "").strip()
                 JOBS.set_ntfy(url)
@@ -7241,15 +9897,24 @@ class Handler(BaseHTTPRequestHandler):
                 elif parts[3] == "every":
                     m = self.body().get("minutes")
                     JOBS.set_every(parts[2], m)
+                    m = JOBS.every(parts[2])  # null = auf Takt umschalten mit dem letzten Wert
                     act(f"Jobs: Takt «{name}» auf {jobmod._every(m) if m else 'aus'} gesetzt")
                 elif parts[2] == "creator":
+                    if JOBS.paused("creator"):
+                        raise jobmod.JobPaused("Dieser Job ist pausiert. Zuerst «Fortsetzen» wählen.")
                     trigger_run("albums")
                 else:
+                    JOBS.run_now(parts[2])  # wirft JobPaused (409), bevor etwas markiert wird
                     if parts[2] == "sync":
                         running.update(sync_ids())
-                    JOBS.run_now(parts[2])
                     act(f"Jobs: «{name}» von Hand gestartet")
                 return self.send(200, jobs_state())
+            if parts[:2] == ["api", "hub"]:
+                return self.hub_api(method, parts, q)
+            if parts[:2] == ["api", "kiosks"]:
+                return self.kiosks_api(method, parts)
+            if parts[:2] == ["api", "contacts"]:
+                return self.contacts_api(method, path, q)
             if method == "GET" and path == "/api/settings":
                 return self.send(200, settings_state())
             if method == "POST" and path == "/api/settings":
@@ -7273,20 +9938,32 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, {"ok": False, "error": str(e)})
                 act(f"Einstellungen: Test-Mail an {to} gesendet")
                 return self.send(200, {"ok": True})
+            if method == "GET" and path == "/go/board":  # feste Adresse (Tools-Seite): weiter aufs Board mit aktuellem Schlüssel
+                if not boardmod.KEY:
+                    return self.send(404, {"error": "nicht gefunden"})
+                keep = {n: q[n][0] for n in ("zeit", "verlauf", "marke", "theme") if (q.get(n) or [""])[0]}
+                loc = "/board?" + urllib.parse.urlencode({"k": boardmod.KEY, **keep})
+                return self.send(303, b"", "text/plain; charset=utf-8",
+                                 headers={"Location": loc, "Referrer-Policy": "no-referrer"})
+            if method == "GET" and path == "/api/board":  # Administration › Board: Link mit Schlüssel nur für Angemeldete
+                return self.send(200, {"on": bool(boardmod.KEY), "ready": boardmod.configured(), "key": boardmod.KEY,
+                                       "check": boardmod.check(self.client_address[0], self.headers)})
             if method == "GET" and path == "/api/about":
                 try:  # «Über» zeigt Immich mit Version (1.0.104, Entscheid 43)
                     v = api("GET", "/server/version")
                     im = {"ok": True, "version": f"{v['major']}.{v['minor']}.{v['patch']}"}
                 except Exception as e:
                     im = {"ok": False, "error": str(e)[:200]}
-                return self.send(200, {"version": VERSION, "built": built_at(), "changelog": CHANGELOG, "immich": im})
+                # Fehlende Key-Rechte für die Box «Administration» (O11): nur was eine eingeschaltete Funktion unbrauchbar macht
+                rights = ["tag.read"] if TAGS_ON and im["ok"] and not tag_rights()["read"] else []
+                return self.send(200, {"version": VERSION, "built": built_at(), "changelog": CHANGELOG, "immich": im, "rights": rights})
             if path.startswith("/api/trigger") and not TRIGGER_ON and not (method == "GET" and path == "/api/trigger"):
                 return self.send(404, {"error": "Album Creator nicht eingerichtet"})
             if method == "GET" and path == "/api/trigger":
                 return self.send(200, trigger_status())
             if method == "POST" and path == "/api/trigger/schedule":
                 b = self.body()
-                return self.send(200, trigger_schedule(b.get("minutes"), b.get("mode") or "albums"))
+                return self.send(200, trigger_schedule(b.get("minutes"), b.get("mode") or "albums", b.get("at")))
             if method == "POST" and path == "/api/trigger":
                 return self.send(200, trigger_run(self.body().get("mode") or "albums"))
             if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "share"]:
@@ -7347,12 +10024,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"ok": True})
             if method == "POST" and path == "/api/preview":
                 return self.send(200, preview(self.body()))
+            if method == "GET" and path == "/api/search-album/recent":
+                return self.send(200, search_album_recent())
             if method == "POST" and path == "/api/search-album/preview":
                 return self.send(200, search_album_preview(self.body()))
             if method == "POST" and path == "/api/search-album/run":
                 return self.send(200, search_album_run(self.body()))
             if method == "POST" and path == "/api/search-album/undo":
                 return self.send(200, search_album_undo(self.body()))
+            if path == "/api/zip" and method == "GET":
+                return self.send(200, zip_list())
+            if path == "/api/zip" and method == "POST":
+                return self.send(201, zip_create(self.body()))
+            if path == "/api/zip/check" and method == "POST":
+                return self.send(200, zip_check(self.body()))
+            if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "zip"] and parts[3] == "qr":
+                try:
+                    return self.send(200, auth.qr_svg(zip_url(ZIPS.get(parts[2]))).encode(), "image/svg+xml")
+                except KeyError:
+                    return self.send(404, {"error": "ZIP-Download nicht gefunden"})
+            if len(parts) == 3 and parts[:2] == ["api", "zip"] and method in ("PUT", "DELETE"):
+                try:
+                    return self.send(200, zip_update(parts[2], self.body()) if method == "PUT" else zip_delete(parts[2]))
+                except KeyError:
+                    return self.send(404, {"error": "ZIP-Download nicht gefunden"})
+            if parts[:2] == ["api", "uploads"]:
+                return self.uploads_api(method, parts)
             if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "assets"] and parts[3] == "info":
                 return self.send(200, asset_info(parts[2]))
             if method == "GET" and path in ("/api/folders", "/api/folder", "/api/album-folders"):
@@ -7389,9 +10086,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/defs":
                 return self.send(200, {"id": create_def(self.body())})
             if method == "POST" and path == "/api/sync":
+                JOBS.run_now("sync")  # pausiert: JobPaused → 409
                 act("Abgleich aller Smart-Alben gestartet")
                 running.update(sync_ids())
-                JOBS.run_now("sync")
                 return self.send(202, {"ok": True})
             if len(parts) == 3 and parts[:2] == ["api", "defs"]:
                 if method == "PUT":
@@ -7412,11 +10109,13 @@ class Handler(BaseHTTPRequestHandler):
                 recreate_def(parts[2])
                 return self.send(200, {"ok": True})
             return self.send(404, {"error": "nicht gefunden"})
+        except jobmod.JobPaused:  # pausierter Job läuft nie, auch nicht von Hand
+            return self.send(409, {"error": "jobPaused"})
         except ValueError as e:
             return self.send(400, {"error": str(e)})
         except TagDenied as e:
             return self.send(403, {"error": str(e)})
-        except TagMissing as e:
+        except (TagMissing, PgroupMissing) as e:
             return self.send(404, {"error": str(e)})
         except ImmichError as e:
             log(f"Immich-Fehler: {e}")
@@ -7424,6 +10123,410 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             return self.send(500, {"error": str(e)})
+
+    def uploads_api(self, method, parts):
+        """Upload-Bereiche: /api/uploads (GET Liste, POST neu), /api/uploads/<id> (GET, PUT, DELETE),
+        /<id>/qr, /<id>/thumb/<Datei>, /<id>/zip?ids=, POST /<id>/take und /<id>/remove; GET /api/uploads/albums für «Übernehmen»."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        try:
+            if method == "GET" and len(parts) == 3 and parts[2] == "albums":
+                return self.send(200, {"albums": up_albums(q.get("fresh") == ["1"])})
+            if len(parts) == 2:
+                if method == "GET":
+                    return self.send(200, up_list())
+                if method == "POST":
+                    return self.send(201, up_create(self.body()))
+            elif len(parts) == 3:
+                if method == "GET":
+                    return self.send(200, up_detail(parts[2]))
+                if method == "PUT":
+                    return self.send(200, up_update(parts[2], self.body()))
+                if method == "DELETE":
+                    return self.send(200, up_delete(parts[2]))
+            elif method == "GET" and len(parts) == 4 and parts[3] == "qr":
+                return self.send(200, auth.qr_svg(up_url(UPLOADS.get(parts[2]))).encode(), "image/svg+xml")
+            elif method == "GET" and len(parts) == 5 and parts[3] == "thumb":
+                data, ctype = up_thumb(parts[2], parts[4])
+                return self.send(200, data, ctype, cache="private, max-age=86400", headers={"X-Content-Type-Options": "nosniff"})
+            elif method == "GET" and len(parts) == 4 and parts[3] == "zip":
+                ids = [x for x in (q.get("ids") or [""])[0].split(",") if x]
+                return up_zip(self, parts[2], ids)
+            elif method == "POST" and len(parts) == 4 and parts[3] == "take":
+                return self.send(202, up_take(parts[2], self.body()))
+            elif method == "POST" and len(parts) == 4 and parts[3] == "remove":
+                return self.send(200, up_remove(parts[2], self.body()))
+            return self.send(404, {"error": "nicht gefunden"})
+        except KeyError:
+            return self.send(404, {"error": "Upload-Bereich oder Datei nicht gefunden"})
+        except ValueError as e:
+            return self.send(e.args[1] if len(e.args) > 1 and isinstance(e.args[1], int) else 400, {"error": str(e.args[0])})
+
+    def kiosks_api(self, method, parts):
+        """Kiosk-Register (Einstellungen → Kioske, hub.py). Der SMART_HUB_KIOSK_API_KEY kommt nur bei POST /api/kiosks und
+        POST /api/kiosks/<id>/key zurück, sonst nie."""
+        try:
+            if len(parts) == 2:
+                if method == "GET":
+                    return self.send(200, {"kiosks": KIOSKS.public(), "types": hubmod.KIOSK_TYPES, "promoError": KIOSK_PROMO_ERR})
+                if method == "POST":
+                    b = self.body()
+                    rec, key = KIOSKS.create(b.get("name"), b.get("type"), b.get("url"), b.get("adminUrl") or "",
+                                             b.get("publicUrl") or "", b.get("promo") is True)
+                    kiosk_promo_sync()
+                    act(f"Kioske: «{rec['name']}» ({rec['typeLabel']}) angelegt, Schlüssel erzeugt")
+                    return self.send(201, {"kiosk": rec, "key": key})
+                return self.send(405, {"error": "nur GET oder POST"}, headers={"Allow": "GET, POST"})
+            kid = parts[2]
+            if len(parts) == 3 and method == "GET":
+                return self.send(200, kiosk_detail(kid))
+            if len(parts) == 3 and method == "PUT":
+                b = self.body()
+                b = b if isinstance(b, dict) else {}
+                was = KIOSKS.get(kid)
+                if was is None:
+                    raise KeyError(kid)
+                rec = KIOSKS.update(kid, b)
+                kiosk_promo_sync()
+                if "paused" in b and bool(was.get("paused")) != rec["paused"]:
+                    HUB_CACHE.clear()
+                    act(f"Kioske: «{rec['name']}» " + ("pausiert" if rec["paused"] else "fortgesetzt"))
+                if set(b) - {"paused"}:
+                    act(f"Kioske: «{rec['name']}» gespeichert")
+                return self.send(200, {"kiosk": rec})
+            if len(parts) == 3 and method == "DELETE":
+                rec = KIOSKS.remove(kid)
+                kiosk_promo_sync()
+                kiosk_stats_drop(kid)
+                HUB_CACHE.clear()
+                act(f"Kioske: «{rec['name']}» entfernt")
+                return self.send(200, {"ok": True})
+            if len(parts) == 4 and method == "POST" and parts[3] == "key":
+                key = KIOSKS.new_key(kid)
+                act(f"Kioske: Schlüssel für «{KIOSKS.get(kid)['name']}» neu erzeugt, der alte gilt nicht mehr")
+                return self.send(200, {"key": key})
+            if len(parts) == 4 and method == "POST" and parts[3] == "test":
+                r = KIOSKS.test(kid)
+                kiosk_event(kid, r.get("event"))
+                act(f"Kioske: Verbindung zu «{KIOSKS.get(kid)['name']}» getestet: " + ("in Ordnung" if r["ok"] else r["error"]))
+                return self.send(200, r)
+            return self.send(404, {"error": "nicht gefunden"})
+        except KeyError:
+            return self.send(404, {"error": "Kiosk nicht gefunden"})
+
+    def hub_api(self, method, parts, q):
+        """Jobs-Hub: GET /api/hub/jobs[?fresh=1], GET /api/hub/<src>/jobs/runs, POST /api/hub/<src>/jobs/<key>/run|every,
+        POST /api/hub/<src>/queue/<id>/cancel. Smart selbst steuert die Seite über /api/jobs.
+        Für hp-jobs (base /api/hub/<src>/jobs, 1.0.179): GET …/jobs, …/jobs/runs?day=, …/jobs/days?job=, POST …/jobs/<key>/at."""
+        if parts == ["api", "hub", "jobs"] and method == "GET":
+            return self.send(200, hub_jobs(fresh=(q.get("fresh") or [""])[0] == "1"))
+        src = hub_source(parts[2]) if len(parts) > 2 else None
+        if parts[2:3] and parts[2] in FOREIGN_SOURCES and not src and any(s["src"] == parts[2] for s in hub_sources()):
+            return self.send(502, {"error": "Quelle nicht erreichbar"})
+        if not src:
+            return self.send(404, {"error": "Quelle unbekannt"})
+        label = f"«{src['label']}»"
+        if parts[3:] == ["jobs"] and method == "GET":
+            return self.send(*hubmod.jobs(src))
+        if parts[3:] == ["jobs", "days"] and method == "GET":
+            return self.send(*hubmod.days(src, (q.get("job") or [""])[0]))
+        if len(parts) == 5 and parts[3:] == ["jobs", "runs"] and method == "GET":
+            day = (q.get("day") or [""])[0] or None
+            if day and not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                return self.send(400, {"error": "day: JJJJ-MM-TT"})
+            try:
+                n = max(1, min(300, int((q.get("n") or ["100"])[0] or 100)))
+            except ValueError:
+                return self.send(400, {"error": "n: Zahl von 1 bis 300"})
+            code, data = hubmod.runs(src, (q.get("job") or [""])[0], n, since=(q.get("since") or [""])[0] or None, day=day)
+            return self.send(code, data)
+        if method == "POST" and len(parts) == 6 and parts[3] == "jobs" and parts[5] == "pause":
+            b = self.body()
+            code, data = hubmod.control(src, "pause", parts[4], {"paused": b.get("paused")} if isinstance(b, dict) else None)
+            name = hub_name(src["src"], parts[4])
+            act(f"Jobs: «{name}» bei {label} " + (("pausiert" if b.get("paused") else "fortgesetzt") if code < 400 else f"nicht geändert: {data['error']}"))
+        elif method == "POST" and len(parts) == 6 and parts[3] == "jobs" and parts[5] == "at":
+            b = self.body()
+            try:
+                code, data = hubmod.control(src, "at", parts[4], b if isinstance(b, dict) else {})
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            name = hub_name(src["src"], parts[4])
+            at = b.get("at") if isinstance(b, dict) else None
+            act(f"Jobs: «{name}» bei {label}: " + ((f"täglich {at}" if at else "feste Uhrzeit") if code < 400 else f"Uhrzeit nicht geändert: {data['error']}"))
+        elif method == "POST" and len(parts) == 6 and parts[3] == "queue" and parts[5] == "retry":
+            code, data = hubmod.control(src, "retry", parts[4])
+            name = hub_name(src["src"], parts[4], queue=True)
+            if code == 409:
+                data = {"error": "läuft schon oder nicht mehr wiederholbar"}
+            act(f"Jobs: Auftrag «{name}» bei {label} " + ("neu gestartet" if code < 400 else f"nicht neu gestartet: {data['error']}"))
+        elif method == "POST" and len(parts) == 6 and parts[3] == "jobs" and parts[5] in ("run", "every"):
+            what, ident = parts[5], parts[4]
+            body = self.body() if what == "every" else None
+            code, data = hubmod.control(src, what, ident, body)
+            name = hub_name(src["src"], ident)
+            # pausiert (error oder error_code jobPaused): unverändert an hp-jobs, das die Meldung zeigt
+            paused = code == 409 and "jobPaused" in (data.get("error"), data.get("error_code"))
+            if code == 409 and not paused and not data.get("error_code"):
+                data = {"error": "läuft schon"}
+            if what == "run":
+                act(f"Jobs: «{name}» bei {label} gestartet" if code < 400 else f"Jobs: «{name}» bei {label}: pausiert, nicht gestartet" if paused
+                    else f"Jobs: «{name}» bei {label}: läuft schon" if code == 409
+                    else f"Jobs: «{name}» bei {label} nicht gestartet: {data['error']}")
+            else:
+                m = (body or {}).get("minutes") if isinstance(body, dict) else None
+                act(f"Jobs: Takt «{name}» bei {label}: " + (f"{jobmod._every(m) if m else 'aus'}" if code < 400 else data["error"]))
+        elif method == "POST" and len(parts) == 6 and parts[3] == "queue" and parts[5] == "cancel":
+            code, data = hubmod.control(src, "cancel", parts[4])
+            name = hub_name(src["src"], parts[4], queue=True)
+            act(f"Jobs: Auftrag «{name}» bei {label} " + ("abgebrochen" if code < 400 else f"nicht abgebrochen: {data['error']}"))
+        else:
+            return self.send(404, {"error": "nicht gefunden"})
+        if code < 400 and HUB_CACHE.get("jobs"):
+            HUB_CACHE["jobs"]["t"] = 0  # nächste Abfrage holt neu; Namen bleiben fürs Protokoll
+        return self.send(code, data)
+
+    def monitor_api(self, method, parts):
+        """Job Monitor: GET /api/monitor, GET|PUT /api/monitor/settings, GET|POST|DELETE /api/monitor/view.
+        Der Token der Ansicht kommt nur bei POST genau einmal zurück (D6), gespeichert ist nur sein Hash."""
+        sub = parts[2] if len(parts) == 3 else None
+        if len(parts) == 2 and method == "GET":
+            return self.send(200, monitor_state())
+        if sub == "settings" and method == "GET":
+            return self.send(200, MON.settings())
+        if sub == "settings" and method == "PUT":
+            old, new = MON.settings(), MON.set_settings(self.body())
+            for k in [k for k in new if new[k] != old[k]]:
+                act(f"Job Monitor: Meldung «{MONITOR_SWITCHES[k]}» " + ("eingeschaltet" if new[k] else "ausgeschaltet"))
+            return self.send(200, new)
+        if sub == "view" and method == "GET":
+            return self.send(200, MON.view())
+        if sub == "view" and method == "POST":
+            again = MON.view()["on"]
+            tok = MON.view_create(actor())
+            act("Job Monitor: Nur-Lese-Ansicht " + ("neu erzeugt, alte Adresse gilt nicht mehr" if again else "eingeschaltet"))
+            return self.send(200, dict(MON.view(), path=f"/monitor/view/{tok}"))
+        if sub == "view" and method == "DELETE":
+            MON.view_delete()
+            act("Job Monitor: Nur-Lese-Ansicht ausgeschaltet")
+            return self.send(200, MON.view())
+        return self.send(404, {"error": "nicht gefunden"})
+
+    def board(self, method, parts, q):
+        """Umami-Board für den Pi: /board, /board/data, /board/flag/<cc>.png. Schlüssel k in der Adresse, nie im Log."""
+        if method != "GET" or not boardmod.key_ok((q.get("k") or [""])[0])                 or not boardmod.lan_ok(self.client_address[0], self.headers):
+            return self.send(404, {"error": "nicht gefunden"})
+        sec = {"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+        if len(parts) == 1:
+            with open(os.path.join(HERE, "board.html"), "rb") as f:
+                page = f.read()
+            return self.send(200, page, "text/html; charset=utf-8", headers={**sec, "Content-Security-Policy": BOARD_CSP})
+        if len(parts) == 2 and parts[1] == "data":
+            return self.send(200, boardmod.data((q.get("zeit") or ["heute"])[0], (q.get("verlauf") or ["heute"])[0],
+                                                (q.get("marke") or [""])[0], board_works()), headers=sec)
+        if len(parts) == 3 and parts[1] == "flag" and parts[2].endswith(".png"):
+            img = boardmod.flag(parts[2][:-4])
+            if img:
+                return self.send(200, img[0], img[1], "public, max-age=604800", headers=sec)
+        return self.send(404, {"error": "nicht gefunden"})
+
+    def monitor_view(self, method, parts):
+        """Nur-Lese-Ansicht ohne Anmeldung: nur direkt aus dem LAN (nicht über NPM) und mit gültigem Token, sonst 404."""
+        if method != "GET" or not monmod.lan_ok(self.client_address[0], self.headers, family.trusted_proxies()) \
+                or not MON.view_check(parts[2] if len(parts) > 2 else ""):
+            return self.send(404, {"error": "nicht gefunden"})
+        if len(parts) == 4 and parts[3] == "data":
+            return self.send(200, monitor_view_data())
+        return self.send(404, {"error": "nicht gefunden"})  # Seite folgt mit der Oberfläche (Mockup MEO)
+
+    def internal_pgroups(self, method):
+        """Personen-Gruppen für die anderen Marken. Ohne Schlüssel im Container 404, falscher Schlüssel 401; nie Namen ins Log."""
+        if not self.internal_key():
+            return
+        if method != "GET":
+            return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
+        return self.send(200, pgroups_internal())
+
+    def internal_key(self):
+        """Bearer SMART_HUB_API_KEY prüfen. Ohne Schlüssel im Container 404, falscher Schlüssel 401; sendet die Antwort selbst."""
+        if not SMART_HUB_API_KEY:
+            self.send(404, {"error": "nicht gefunden"})
+            return False
+        given = (self.headers.get("Authorization") or "").encode()
+        if not hmac.compare_digest(given, f"Bearer {SMART_HUB_API_KEY}".encode()):
+            self.send(401, {"error": "Falscher oder fehlender Schlüssel"})
+            return False
+        return True
+
+    def internal_jobs(self, method, path, q):
+        """Jobs-Hub (docs: Vertrag api 1): lesen, Laufverlauf, starten, Takt ändern. Akteur «Smart Albums» im Protokoll."""
+        if not self.internal_key():
+            return
+        parts = [x for x in path.split("/") if x]  # api internal jobs [runs | <key> run|every]
+        if path == "/api/internal/jobs":
+            if method != "GET":
+                return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
+            return self.send(200, jobs_internal())
+        if path == "/api/internal/jobs/runs":
+            if method != "GET":
+                return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
+            try:
+                return self.send(200, JOBS.history(**JOBS.runs_query(q)))
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+        if path == "/api/internal/jobs/days":
+            if method != "GET":
+                return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
+            return self.send(200, JOBS.days(**JOBS.days_query(q)))
+        if len(parts) != 5 or parts[4] not in ("run", "every", "pause", "at") or parts[3] not in JOBS.jobs:
+            return self.send(404, {"error": "nicht gefunden"})
+        if method != "POST":
+            return self.send(405, {"error": "nur POST"}, headers={"Allow": "POST"})
+        key, what = parts[3], parts[4]
+        set_actor("Smart Albums")
+        name = JOBS.jobs[key]["name"]
+        try:
+            if what == "pause":  # Protokoll schreibt jobs.py (audit), Akteur «Smart Albums»
+                return self.send(200, JOBS.set_paused(key, self.body().get("paused"), ""))
+            if what == "at":
+                JOBS.set_at(key, self.body().get("at"), "")
+                return self.send(200, JOBS.api_job(key))
+            if what == "every":
+                m = self.body().get("minutes")
+                JOBS.set_every(key, m)
+                m = JOBS.every(key)  # null = auf Takt umschalten mit dem letzten Wert
+                act(f"Jobs: Takt «{name}» auf {jobmod._every(m) if m else 'aus'} gesetzt")
+                return self.send(200, next(j for j in jobs_internal()["jobs"] if j["key"] == key))
+            if key == "creator":
+                if JOBS.paused("creator"):
+                    raise jobmod.JobPaused("Dieser Job ist pausiert. Zuerst «Fortsetzen» wählen.")
+                trigger_run("albums")
+            else:
+                JOBS.run_now(key)  # wirft JobPaused, bevor etwas markiert wird
+                if key == "sync":
+                    running.update(sync_ids())
+            act(f"Jobs: «{name}» gestartet")
+            return self.send(202, {"ok": True})
+        except jobmod.JobPaused:
+            return self.send(409, {"error": "jobPaused"})
+        except (ValueError, AttributeError) as e:  # AttributeError: Körper ist kein Objekt
+            return self.send(400, {"error": str(e) if isinstance(e, ValueError) else "Körper: JSON-Objekt erwartet"})
+
+    def contact_body(self, method):
+        """JSON-Körper für PUT/POST, höchstens CONTACT_MAX_BODY. Zurück (ok, body); bei Fehler ist die Antwort schon gesendet."""
+        if method not in ("PUT", "POST"):
+            return True, None
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > CONTACT_MAX_BODY:
+            self.send(413, {"error": "tooLarge"})
+            return False, None
+        try:
+            return True, json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            self.send(400, {"error": "invalid"})
+            return False, None
+
+    def internal_contacts(self, method, path, q):
+        """Drehscheibe (contacts.handle_internal, hub=True): GET <kind>?since=, PUT <kind>/<uuid4>, POST contacts/hint.
+        Die Marke kommt aus dem eigenen Schlüssel oder, mit dem gemeinsamen, aus X-Contacts-Brand. Nach einem übernommenen PUT erfahren es alle Marken (Hinweis)."""
+        caller, err = CONTACT_HUB.caller(self.headers.get("Authorization"), self.headers.get(contacthub.BRAND_HEADER))
+        if not caller:
+            return self.send(400 if err == "brand" else 401, {"error": err})
+        if not CONTACT_SYNC.on(caller):
+            return self.send(403, {"error": "syncOff"})  # Einstellung «Kontaktverwaltung synchronisieren»: Nein
+        ok, body = self.contact_body(method)
+        if not ok:
+            return
+        st, data = contactsmod.handle_internal(CONTACT_BOOK, method, path[len("/api/internal/"):], q, body, caller,
+                                               hub=True)
+        if method == "GET" and st == 200:
+            CONTACT_SYNC.fetch(caller)  # «zuletzt abgeholt»
+        if method == "PUT" and st == 200 and data.get("result") in ("ok", "older"):
+            CONTACT_HUB.changed()  # older: der Absender hat einen alten Stand und holt nach dem Hinweis ab
+        return self.send(st, data)
+
+    def contacts_api(self, method, path, q):
+        """Kontaktverwaltung (Administration): contacts.handle_admin über alle Marken; dazu GET /api/contacts/hub
+        mit den verbundenen Marken (ohne Schlüssel und Adresse)."""
+        sub = path[len("/api/contacts"):]
+        if sub.strip("/") in ("hub", "hub/test"):
+            return self.contact_sync(method, sub.strip("/"))
+        if sub.strip("/") == "wishes":  # Bezeichnungen der Wünsche, bei den Marken mit Anfragen geholt
+            if method != "GET":
+                return self.send(405, {"error": "method"})
+            return self.send(200, {"brands": CONTACT_WISHES.view(sorted({r["brand"] for r in CONTACT_BOOK.requests()}))})
+        ok, body = self.contact_body(method)
+        if not ok:
+            return
+        who = (AUTH.load() or {}).get("user", "") or "admin"
+        parts = [x for x in sub.split("/") if x]
+        cid = parts[0] if parts and parts[0] != "requests" else None
+        if parts[:1] == ["requests"] and len(parts) > 1:
+            cid = (CONTACT_BOOK.request(parts[1]) or {}).get("contact") if contactsmod.ID.match(parts[1]) else None
+        known = CONTACT_BOOK.contact(cid) if cid and contactsmod.ID.match(cid) else None  # Name vor dem Löschen merken
+        st, data = contactsmod.handle_admin(CONTACT_BOOK, method, sub, q, body, who=who)
+        if method != "GET" and 200 <= st < 300:
+            CONTACT_HUB.changed()
+            what = {"POST": "angelegt", "PUT": "geändert", "DELETE": "gelöscht"}.get(method, "geändert")
+            if parts[:1] == ["requests"]:
+                what = "Anfrage freigegeben" if (body or {}).get("ok") else "Anfrage abgelehnt"
+            elif len(parts) == 2:
+                what = {"state": "Zustand geändert", "disable": "Sperre geändert"}.get(parts[1], what)
+            rec = known or (data if isinstance(data, dict) and data.get("first") is not None else {})
+            name = f"{rec.get('first', '')} {rec.get('last', '')}".strip()
+            act(f"Kontakte: {name} {what}" if name else f"Kontakte: {what}")
+        if isinstance(data, dict) and "items" in data and not sub.strip("/"):
+            data["sync"] = {"hub": True, "brands": CONTACT_HUB.brands()}  # Drehscheibe: kein eigener Abgleich
+        return self.send(st, data)
+
+    def contact_sync(self, method, sub):
+        """Einstellung «Kontaktverwaltung synchronisieren». GET hub: Marken mit Schalter, interner Adresse und
+        «zuletzt abgeholt»; PUT hub {brand, on?, url?}; POST hub/test {brand, url?}: Hinweis als Verbindungstest.
+        Schlüssel nie in der Antwort, nur ob einer im Stack steht."""
+        if sub == "hub" and method == "GET":
+            return self.send(200, {"brand": CONTACT_BOOK.brand, "brands": CONTACT_HUB.brands(),
+                                   "labels": BRAND_LABELS, "sync": contact_sync_view()})
+        if (sub, method) not in (("hub", "PUT"), ("hub/test", "POST")):
+            return self.send(405, {"error": "method"})
+        ok, body = self.contact_body(method)
+        if not ok:
+            return
+        body = body if isinstance(body, dict) else {}
+        rows = {r["brand"]: r for r in contact_sync_view()}
+        b = body.get("brand")
+        if b not in rows:
+            return self.send(400, {"error": "brand"})
+        url = body.get("url")
+        if url is not None:
+            url = str(url).strip().rstrip("/")
+            if url and not contacthub.valid_url(url):
+                return self.send(400, {"error": "url"})
+            if url and contacthub.same_host(url, rows[b]["public"]):
+                return self.send(400, {"error": "publicUrl"})  # nie über NPM
+        if sub == "hub/test":
+            if not rows[b]["key"]:
+                return self.send(400, {"error": "noKey"})
+            url = url or CONTACT_SYNC.url(b)
+            if not url:
+                return self.send(400, {"error": "noUrl"})
+            CONTACT_HUB.hint(b, url)
+            status = (CONTACT_HUB.last.get(b) or {}).get("status", 0)
+            res = "ok" if 200 <= status < 300 else "key" if status in (401, 403) else "unreachable" if not status \
+                else "other"
+            return self.send(200, {"brand": b, "status": status, "result": res})
+        on = body.get("on")
+        if on is not None and not isinstance(on, bool):
+            return self.send(400, {"error": "on"})
+        if on and not rows[b]["key"]:
+            return self.send(400, {"error": "noKey"})
+        CONTACT_SYNC.set(b, on=on, url=url)
+        label = BRAND_LABELS.get(b, b)
+        if on is not None:
+            act(f"Kontakte: Synchronisieren mit {label} {'ein' if on else 'aus'}")
+        if url is not None:
+            act(f"Kontakte: interne Adresse für {label} {'gespeichert' if url else 'zurückgesetzt'}")
+        if on:
+            CONTACT_HUB.changed()  # frisch eingeschaltet: die Marke holt gleich ab
+        return self.send(200, {"sync": contact_sync_view()})
 
     def connect(self, method, path):
         given = (self.headers.get("X-Connect-Key") or "").encode()
@@ -7457,14 +10560,21 @@ if __name__ == "__main__":
         log("WARNUNG: IMMICH_API_KEY ist nicht gesetzt")
     os.makedirs(DATA_DIR, exist_ok=True)
     _folder_load()
+    kiosk_promo_sync()  # Werbesatz für die anderen Marken nach /family-state
     threading.Thread(target=JOBS.loop, daemon=True).start()
     if "creator" in JOBS.jobs:
         threading.Thread(target=creator_watch, daemon=True).start()
     threading.Thread(target=valid_watch, daemon=True).start()
+    ZIPS.start()  # wartende ZIPs nach Neustart weiterbauen
+    if KIOSK_WATCH:
+        threading.Thread(target=kiosk_watch, daemon=True).start()
+    threading.Thread(target=contact_watch, daemon=True).start()
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", LINK_PORT), LinkHandler).serve_forever, daemon=True).start()
-    threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", GALLERY_PORT), gallery.make_handler(GALLERY, umami_tag(UMAMI_GALLERY, exclude_search="true"), UMAMI_GALLERY and UMAMI_ORIGIN, GALLERY_URL, (VERSION, VERSION_DATE))).serve_forever,
+    threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", GALLERY_PORT), gallery.make_handler(GALLERY, umami_tags(UMAMI_GALLERY, "{{HP_PATH}}"), UMAMI_GALLERY and UMAMI_ORIGIN, GALLERY_URL, (VERSION, VERSION_DATE))).serve_forever,
                      daemon=True).start()
     log(f"Smart Albums {VERSION} auf Port {PORT} (Links {LINK_PORT}, Galerie {GALLERY_PORT}), Immich {IMMICH_URL}, Abgleich alle {JOBS.every('sync')} min")
+    for line in hubmod.env_key_log(os.environ, "SMART_HUB_API_KEY"):  # nie mit Werten
+        log(line)
     if not AUTH.configured():
         auth.setup_code(log)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

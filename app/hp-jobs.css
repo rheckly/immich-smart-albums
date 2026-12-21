@@ -1,0 +1,178 @@
+/* hp-jobs.css – Aussehen zu hp-jobs.js (Box «Jobs», Blades Jobs/Monitor/Job-Detail).
+ * Gemeinsamer Baustein aller Marken; Kopien bleiben byte-gleich, Änderungen nur über Smart Albums.
+ * Nutzt die Tokens der Marke; fehlende (--warn, --soft) haben hier einen Rückfall. Alle Klassen mit hpj-.
+ * Längen-Variablen der Marke (--hpj-top, --hpj-bottom, --hpj-sticky, --hpj-gap …) immer mit Einheit setzen, auch 0 als 0px:
+ * in calc() macht eine Zahl ohne Einheit die ganze Höhe ungültig, das Blade ist dann nur so hoch wie sein Inhalt.
+ */
+.hpj,.hpj-box{
+  --hpj-bg:var(--bg,#f4f4f2);--hpj-card:var(--card,#fff);--hpj-text:var(--text,#23272b);--hpj-muted:var(--muted,#667);
+  --hpj-line:var(--line,#dcdcd8);--hpj-accent:var(--accent,#2f6f8f);--hpj-on-accent:var(--on-accent,#fff);
+  --hpj-err:var(--err,#a4262c);--hpj-ok:var(--ok,#2e7d32);--hpj-warn:var(--warn,#a15c00);
+  --hpj-soft:var(--soft,color-mix(in srgb,var(--hpj-accent) 12%,var(--hpj-card)))
+}
+.hpj{color:var(--hpj-text);display:flex;flex-direction:column;gap:8px;min-width:0}
+.hpj *,.hpj *::before,.hpj *::after{box-sizing:border-box}
+/* .hpj-own: Knopf in der Form der Marke (done.cls), ohne Grundform von hp-jobs. :where() hält die Grundregel bei 0,1,1, sonst schlägt sie .hpj .hpj-x, .hpj .hpj-mt usw. (0,2,0) */
+.hpj button:where(:not(.hpj-own)),.hpj input,.hpj select{font:inherit;color:inherit;background:var(--hpj-card);border:1px solid var(--hpj-line);border-radius:5px;padding:5px 11px}
+.hpj button{cursor:pointer}.hpj button:disabled{opacity:.45;cursor:default}
+.hpj button.pri{background:var(--hpj-accent);color:var(--hpj-on-accent);border-color:var(--hpj-accent);font-weight:600}
+.hpj button:focus-visible,.hpj-box button:focus-visible{outline:2px solid var(--hpj-accent);outline-offset:1px}
+.hpj a{color:var(--hpj-accent);cursor:pointer}
+.hpj-muted{color:var(--hpj-muted)}.hpj-err{color:var(--hpj-err)}.hpj-warnc{color:var(--hpj-warn)}.hpj-tn{font-variant-numeric:tabular-nums}
+.hpj-small{font-size:13px}.hpj-sp{flex:1}
+.hpj-box.sel{border-color:var(--hpj-accent)}
+
+/* Pfad und Blades */
+.hpj-path{font-size:12px;display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 2px;font-weight:400}
+/* Pfad im Blade-Kopf: eigene Zeile über ‹ Titel ✕ (flex-basis 100%), damit ‹ und ✕ auf der Titelzeile sitzen und beim Wechsel Ebene 1 → 2 nicht springen */
+.hpj-bhd>.hpj-path{flex:0 0 100%;min-width:0}
+.hpj-host:empty{display:none}  /* B6: leerer Blade-Behälter der Marke ohne Gap (GD 07.12.2026) */
+.hpj-blades{display:flex;gap:var(--hpj-gap,12px);align-items:flex-start;min-width:0}
+/* Marke: --hpj-gap (Abstand zwischen zwei Blades, Vorgabe 12px). Bei --hpj-gap:0px trennt die linke Linie des zweiten Blades;
+   --hpj-sep (Vorgabe 1px solid var(--hpj-line), gleich wie der Blade-Rahmen) gilt immer für das zweite Blade, damit randlose Blades (Events) die Linie auch haben */
+.hpj-blade+.hpj-blade{border-left:var(--hpj-sep,1px solid var(--hpj-line))}
+.hpj-blade{background:var(--hpj-card);border:var(--hpj-blade-border,1px solid var(--hpj-line));border-radius:var(--hpj-blade-radius,8px);display:flex;flex-direction:column;min-width:0;width:440px;flex:none;margin:0;position:sticky;top:var(--hpj-sticky,12px);height:calc(100vh - var(--hpj-top,var(--paneTop,var(--top,12px))) - var(--hpj-bottom,16px));overflow:hidden}
+/* B6/B7 (Entscheid 179): Blade bildschirmhoch, Inhalt scrollt im Blade, Fussleiste «Fertig» klebt unten; --hpj-top = Höhe über dem Blade, Vorgabe --paneTop bzw. --top der Marke (gleich hoch wie ihre Panels); --hpj-sticky = Abstand oben beim Kleben (Vorgabe 12px, wie die Panels) */
+.hpj-blade.wide{width:auto;flex:1}
+.hpj--one .hpj-blade{width:100%;flex:1}
+.hpj-bhd{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;padding:var(--hpj-head-pad,14px 16px 8px);border-bottom:var(--hpj-head-line,1px solid var(--hpj-line))}
+.hpj .hpj-bhd h2{margin:0;font-size:var(--hpj-title-size,18px);font-weight:var(--hpj-title-weight,700);flex:1;min-width:0;overflow-wrap:anywhere}
+.hpj-bhd small{display:block;font-weight:400;font-size:13px;color:var(--hpj-muted)}
+/* ✕ und ‹ im Blade-Kopf: Grösse wie in der Marke über --hpj-close-size (Vorgabe 17px), Fläche über --hpj-close-box (Vorgabe 40px) */
+.hpj .hpj-x,.hpj .hpj-back{border:1px solid var(--hpj-line);border-radius:5px;background:var(--hpj-bg);font-size:var(--hpj-close-size,17px);width:var(--hpj-close-w,var(--hpj-close-box,40px));min-width:var(--hpj-close-w,var(--hpj-close-box,40px));min-height:var(--hpj-close-h,var(--hpj-close-box,40px));line-height:var(--hpj-close-lh,1);padding:0}
+.hpj-bb{padding:12px 16px;flex:1;min-width:0;min-height:0;overflow:auto}
+.hpj-ft{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;justify-content:var(--hpj-done-justify,flex-end);flex-wrap:wrap;padding:var(--hpj-ft-pad,10px 16px 12px);border-top:1px solid var(--hpj-line);background:var(--hpj-card)}
+/* Form «Fertig» je Marke: Vorgabe klein rechts (Smart); Option done:'wide' für breit (Puzzle, Mosaik); Ausrichtung über --hpj-done-justify */
+.hpj-ft--wide>button{flex:1 1 100%;width:100%}
+.hpj-blade:fullscreen{width:100%;height:100%;position:static;border-radius:0;overflow:auto;background:var(--hpj-bg)}.hpj-blade:fullscreen>.hpj-ft{display:none}
+
+/* Status-Badges (147, 155 a) und Punkte */
+.hpj-st{display:inline-block;padding:0 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--hpj-soft);color:var(--hpj-muted);white-space:nowrap;border:1px solid transparent}
+.hpj-st.ok{color:var(--hpj-ok);background:color-mix(in srgb,var(--hpj-ok) 14%,transparent)}
+.hpj-st.bad{color:var(--hpj-err);background:color-mix(in srgb,var(--hpj-err) 14%,transparent)}
+.hpj-st.warn{color:var(--hpj-warn);background:color-mix(in srgb,var(--hpj-warn) 16%,transparent)}
+.hpj-st.run{color:var(--hpj-accent)}
+.hpj-st.down{background:transparent;border:1px dashed var(--hpj-muted)}
+.hpj-st.pause{background:transparent;border:1px solid var(--hpj-muted)}
+.hpj-st.off{background:transparent;border:0;color:var(--hpj-muted)}
+.hpj-dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
+.hpj-dot.k{border:1.5px solid var(--c);background:repeating-linear-gradient(135deg,var(--c) 0 1.6px,var(--hpj-card) 1.6px 3.2px)}
+.hpj-src{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.hpj h4{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--hpj-muted);margin:22px 0 8px;font-weight:600;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hpj h4 .hpj-n{text-transform:none;letter-spacing:0;font-weight:400}
+.hpj-hint{font-size:13px;color:var(--hpj-muted);margin:4px 0 0}.hpj-hint.hpj-first{margin:0 0 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hpj-right{text-align:right}
+.hpj-intro{font-size:14px;margin:0 0 10px}
+.hpj-foot{font-size:12px;color:var(--hpj-muted);margin:8px 0 0}
+.hpj-msg{font-size:14px;margin:10px 0 0}
+.hpj-seg{display:inline-flex;border:1px solid var(--hpj-line);border-radius:6px;overflow:hidden;text-transform:none;letter-spacing:0}
+.hpj .hpj-seg button{border:0;border-radius:0;padding:3px 12px;font-size:13px;font-weight:400}
+.hpj .hpj-seg button.on{background:var(--hpj-accent);color:var(--hpj-on-accent);font-weight:600;opacity:1}
+
+/* Blade «Jobs»: Zeilen Monitor und Jobs */
+.hpj-brow{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:7px 8px;border:1px solid transparent;border-radius:6px;cursor:pointer}
+.hpj-brow+.hpj-brow{margin-top:2px}.hpj-bl{flex:1;font-weight:600;font-size:14px}
+.hpj-sum{flex-basis:100%;margin:0;font-size:13px;color:var(--hpj-muted)}
+.hpj-brow:hover{border-color:color-mix(in srgb,var(--hpj-accent) 55%,transparent)}.hpj-brow.on{background:var(--hpj-soft)}
+/* Zeile «Jobs» im Blade «Administration» der Marke (row, O11, Entscheid 180): B4-Zeile wie administration.html */
+.hpj-arow .hpj-brow{gap:2px 8px;border:1px solid var(--hpj-line);border-radius:8px;padding:9px 12px;background:var(--hpj-card)}
+.hpj-arow .hpj-bl{font-size:inherit}.hpj-arow .hpj-sum{font-size:14px}
+.hpj-arow .hpj-brow:hover{border-color:var(--hpj-line)}
+@media (hover:hover){.hpj-arow .hpj-brow:not(.on):hover{border-color:color-mix(in srgb,var(--hpj-accent) 55%,var(--hpj-line))}}
+.hpj-arow .hpj-brow.on{border-color:var(--hpj-accent);background:color-mix(in srgb,var(--hpj-accent) 8%,var(--hpj-card))}
+.hpj-hub .hpj-brow+.hpj-brow{margin-top:8px} /* Blade «Jobs»: Monitor und Jobs als B4-Karten mit Abstand */
+/* Marke: --hpj-close-w / --hpj-close-h (Breite und Höhe von ✕ und ‹, beide gleich breit; Vorgabe je --hpj-close-box, sonst 40px) */
+/* Marke: --hpj-blade-border / --hpj-blade-radius (Rahmen und Radius des Blades, Vorgabe 1px solid var(--hpj-line) / 8px); randlose Schmal-Ansicht setzt die Marke selbst in ihrer Media-Regel */
+/* Marke: --hpj-close-lh (line-height von ✕ und ‹, Vorgabe 1; die Höhe kommt allein aus --hpj-close-h) */
+/* Marke: --hpj-head-pad (Polsterung des Blade-Kopfs, Vorgabe 14px 16px 8px, gleich wie der Panel-Kopf der Marke) */
+/* Marke: --hpj-bottom (Abstand unten, Vorgabe 16px, z. B. 12px in schmaler Spalte), --hpj-head-line (Linie unter dem Blade-Kopf, z. B. none), --hpj-ft-pad (Polsterung der Fusszeile «Fertig») */
+.hpj .paneBtn{padding:1px 9px;font-weight:600;border-radius:5px}
+
+/* Monitor: Kopf, Probleme, Kacheln */
+.hpj-mhead{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:0 0 4px}
+.hpj-state{font-size:22px;font-weight:700;display:flex;align-items:center;gap:9px;margin:0}
+.hpj-bd{width:13px;height:13px;border-radius:50%;background:currentColor}
+.hpj-plist{list-style:none;margin:0;padding:0;border:1px solid var(--hpj-line);border-radius:8px;overflow:hidden}
+.hpj-plist li{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--hpj-line)}
+.hpj-plist li:last-child{border-bottom:0}
+.hpj-who{font-weight:600;min-width:220px}.hpj-what{flex:1;min-width:200px;font-size:14px}.hpj-t{font-size:13px;color:var(--hpj-muted)}
+.hpj-plist .hpj-st{min-width:118px;text-align:center}
+.hpj--one .hpj-plist li{gap:4px 8px}.hpj--one .hpj-who,.hpj--one .hpj-what{min-width:0;flex-basis:100%}
+.hpj-mtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.hpj--one .hpj-mtiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.hpj .hpj-mt{display:block;text-align:left;width:100%;border:1px solid var(--hpj-line);border-radius:8px;background:var(--hpj-card);padding:0 0 10px;overflow:hidden}
+.hpj-stripe{height:5px;background:var(--c)}
+.hpj-stripe.k{background:repeating-linear-gradient(135deg,var(--c) 0 3px,color-mix(in oklab,var(--c) 35%,var(--hpj-card)) 3px 6px)}
+.hpj-in{padding:8px 12px 0;display:flex;flex-direction:column;gap:4px}.hpj-nm{font-weight:600;overflow-wrap:anywhere}.hpj-sm{font-size:13px;color:var(--hpj-muted)}
+.hpj--one .hpj-in{padding:6px 9px 0}.hpj--one .hpj-nm{font-size:14px}
+
+/* Zeitstrahl */
+.hpj-tl{display:flex;flex-direction:column;gap:4px}
+.hpj-tlr{display:grid;grid-template-columns:170px 1fr;align-items:center;gap:10px}
+.hpj-lb{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hpj-track{position:relative;height:18px;background:color-mix(in srgb,var(--hpj-soft) 45%,transparent);border-radius:3px}
+.hpj .hpj-r{position:absolute;top:3px;height:12px;border-radius:2px;min-width:3px;padding:0;border:0;background:var(--c)}
+.hpj .hpj-r.k{background:repeating-linear-gradient(135deg,var(--c) 0 3px,color-mix(in oklab,var(--c) 35%,var(--hpj-card)) 3px 6px)}
+.hpj .hpj-r.e{background:var(--hpj-err)}
+.hpj .hpj-r.run{border-radius:2px 0 0 2px;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 7px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 7px),transparent)}
+.hpj .hpj-r.sel{outline:2px solid var(--hpj-text);outline-offset:1px}
+.hpj-o{position:absolute;top:-9px;font-size:9px;line-height:1;color:var(--hpj-text);transform:translateX(-50%);pointer-events:none}
+.hpj-gap{position:absolute;top:2px;bottom:2px;border:1px dashed var(--hpj-muted);border-radius:3px;font-size:10px;color:var(--hpj-muted);display:flex;align-items:center;padding:0 4px;overflow:hidden;white-space:nowrap}
+.hpj-now{position:absolute;top:-2px;bottom:-2px;border-left:1.5px dashed var(--hpj-text);opacity:.7;pointer-events:none}
+.hpj-axis{position:relative;height:18px;font-size:11px;color:var(--hpj-muted)}.hpj-axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.hpj-axis .hpj-now{top:0;bottom:auto;height:18px}.hpj-axis .hpj-nl{transform:translateX(-100%);padding-right:5px;color:var(--hpj-text)}
+.hpj--one .hpj-tlr{grid-template-columns:1fr;gap:1px;margin-bottom:4px}.hpj--one .hpj-tlr.hpj-ax{margin:0}.hpj--one .hpj-hidePh{display:none}
+.hpj-bb{container-type:inline-size}
+@container (max-width:360px){.hpj-tlr{grid-template-columns:1fr;gap:1px;margin-bottom:4px}.hpj-tlr.hpj-ax{margin:0}.hpj-hidePh{display:none}}
+.hpj-legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--hpj-muted);margin:8px 0 0}
+.hpj-legend i{display:inline-block;width:16px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:5px}
+.hpj-legend i.hpj-kl{background:repeating-linear-gradient(135deg,var(--c) 0 3px,color-mix(in oklab,var(--c) 35%,var(--hpj-card)) 3px 6px)}
+.hpj-tip{border:1px solid var(--hpj-line);border-radius:8px;padding:8px 12px;margin:10px 0 0;font-size:14px;display:flex;gap:4px 14px;flex-wrap:wrap;align-items:baseline;background:color-mix(in srgb,var(--hpj-soft) 40%,transparent)}
+
+/* Kennzahlen */
+table.hpj-kz{width:100%;border-collapse:collapse;font-size:14px}
+.hpj-kz th{font-weight:600;color:var(--hpj-muted);font-size:12px;padding:4px 6px;border-bottom:1px solid var(--hpj-line);text-align:right;white-space:nowrap}
+.hpj-kz th:first-child,.hpj-kz th.l{text-align:left}
+.hpj .hpj-kz th button{border:0;background:none;padding:0;font-weight:600;color:inherit;font-size:12px}.hpj .hpj-kz th button.on{color:var(--hpj-text)}
+.hpj-kz td{padding:6px;border-bottom:1px solid var(--hpj-line);vertical-align:top;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hpj-kz td:first-child{text-align:left;white-space:normal}
+.hpj-kz td.hpj-le{text-align:left;max-width:230px;overflow:hidden;text-overflow:ellipsis;color:var(--hpj-muted);font-size:13px}
+.hpj-tr{display:block;font-size:11px;color:var(--hpj-muted);font-weight:400}
+.hpj-kzc{border:1px solid var(--hpj-line);border-radius:8px;padding:8px 10px;margin:0 0 8px}.hpj-kzc .hpj-h{font-weight:600;font-size:14px}
+.hpj-kzc dl{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 8px;margin:6px 0 0;font-size:13px}
+.hpj-kzc dt{color:var(--hpj-muted);font-size:12px}.hpj-kzc dd{margin:0;font-variant-numeric:tabular-nums}
+
+/* Jobs-Liste */
+.hpj-jl{border:1px solid var(--hpj-line);border-radius:8px;overflow:hidden}
+.hpj-jg{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:13px;background:color-mix(in srgb,var(--hpj-soft) 45%,transparent);border-bottom:1px solid var(--hpj-line)}
+.hpj-jg b{font-size:14px}
+.hpj-jr{padding:8px 10px;border-bottom:1px solid var(--hpj-line);cursor:pointer}.hpj-jr:last-child{border-bottom:0}
+.hpj-jr.hpj-off{cursor:default}
+.hpj-jr:not(.hpj-off):hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hpj-accent) 55%,transparent)}.hpj-jr.on{background:var(--hpj-soft)}
+.hpj-jr .hpj-a{display:flex;align-items:center;gap:8px}.hpj-jr .hpj-a b{flex:1;min-width:0;overflow-wrap:anywhere}
+.hpj-jr .hpj-b{font-size:13px;color:var(--hpj-muted);margin-top:2px}
+
+/* Job-Detail */
+dl.hpj-kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 10px;font-size:14px;align-items:baseline}
+.hpj-kv dt{color:var(--hpj-muted)}.hpj-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.hpj--one dl.hpj-kv{grid-template-columns:1fr;gap:2px}.hpj--one .hpj-kv dt{margin-top:6px}
+.hpj-plan{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hpj .hpj-plan .hpj-seg button{padding:5px 12px}
+.hpj-btnrow{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0}
+.hpj-runs{max-height:340px;overflow:auto;border:1px solid var(--hpj-line);border-radius:8px}
+.hpj-rn{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--hpj-line);font-size:13px}
+.hpj-rn:last-child{border-bottom:0}.hpj-rn .hpj-st{min-width:92px;text-align:center}
+.hpj-m2{color:var(--hpj-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hpj .hpj-lnk{border:0;background:none;padding:0 2px;color:var(--hpj-accent);font-size:13px}
+.hpj--one .hpj-rn{grid-template-columns:auto 1fr auto}.hpj--one .hpj-m2{grid-column:1/-1;order:4;white-space:normal}
+.hpj-log{grid-column:1/-1;order:5;list-style:none;margin:4px 0 2px;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--hpj-soft) 45%,transparent);font-size:12px;max-height:220px;overflow:auto}
+.hpj-log li{padding:1px 0;overflow-wrap:anywhere}
+.hpj-cal{border:1px solid var(--hpj-line);border-radius:8px;padding:8px;margin:0 0 10px}
+.hpj-calh{display:flex;align-items:center;gap:8px;margin:0 0 6px}.hpj-calh b{flex:1;text-align:center;font-size:14px}.hpj .hpj-calh button{padding:2px 12px}
+.hpj-calg{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}.hpj-cw{font-size:11px;color:var(--hpj-muted);text-align:center}
+.hpj .hpj-cd{padding:6px 0;font-size:13px;text-align:center;position:relative;font-variant-numeric:tabular-nums;border-color:transparent;background:none}
+.hpj .hpj-cd:not(:disabled):hover{border-color:color-mix(in srgb,var(--hpj-accent) 55%,transparent)}.hpj .hpj-cd.td{font-weight:700;border-color:var(--hpj-line)}
+.hpj .hpj-cd.on{background:var(--hpj-accent);color:var(--hpj-on-accent);border-color:var(--hpj-accent)}
+.hpj-cd.e::after{content:"";position:absolute;left:50%;bottom:2px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--hpj-err)}
+.hpj-cd.on.e::after{background:var(--hpj-on-accent)}
+.hpj .hpj-cd:disabled{opacity:.3}
+.hpj-dh{font-size:14px;margin:0 0 6px}

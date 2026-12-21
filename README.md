@@ -13,12 +13,15 @@ with see them through their link.
 | Feature | In short |
 |---|---|
 | Smart albums | Person, place, period, folder or combination; AND, OR and "not"; exact or "add only" |
-| Recipients | Share albums with people, with link, password and expiry date; each recipient gets one overview page with all their albums |
+| People | Share albums with people, with link, password and expiry date; each person gets one overview page with all their albums |
+| Contacts | One address book for the people you share with: notes, birthday, block a contact, requests for access |
+| Upload areas | A link where guests hand in photos and videos; you check them and take them into an album or folder |
+| ZIP downloads | Send a selection as one download link, with password, expiry date and without GPS data |
 | Public gallery | Optional: chosen albums on a public page, by folder, as a timeline or as tiles |
 | Folder structure | Browse an external library as a folder tree and create albums from folders |
 | Tags and smart tags | Manage Immich tags as a tree; tag photos automatically by rules |
 | Shared links | All shared links from Immich in one list: validity, password, deactivate, views |
-| More | Link previews, e-mail to recipients, ntfy notifications, jobs, log, statistics |
+| More | Link previews, e-mail to people, ntfy notifications, job monitor, log, statistics |
 
 Full guide: **[Smart Albums help](https://help.immich.happy-pc.ch/en/smart-albums/overview)**
 
@@ -59,6 +62,8 @@ Give it these permissions:
 | Read tags | `tag.read` |
 | Write tags, smart tags | `tag.create`, `tag.update`, `tag.delete`, `tag.asset` |
 | Folder structure, type "Folder" | `folder.read`, `library.read` |
+| ZIP downloads | `asset.download` (originals), `asset.view` (previews) |
+| Upload areas | `asset.upload`, `asset.update`; `library.update` for the target "Folder" |
 
 - Without `album.delete`, everything works except deleting the Immich album together with a smart album.
 - Without the tag permissions the "Tags" tile is missing; with only `tag.read` you can view tags but not set them.
@@ -124,7 +129,7 @@ One container runs three separate web servers:
 | Port | What | Who opens it | Sign-in |
 |---|---|---|---|
 | 8080 | Admin | only you | password + authenticator code |
-| 8081 | Recipients' overview pages (`/s/<code>`) | your recipients | none; only valid codes, lockout after failed tries |
+| 8081 | Overview pages (`/s/<code>`), ZIP downloads (`/og/zip/…`), upload areas (`/og/up/…`) | the people you share with | none; only valid codes and links, lockout after failed tries, optional password |
 | 8082 | Public gallery (optional) | everyone | none |
 
 The public servers know none of the admin functions. Don't put port 8080 on the internet,
@@ -150,6 +155,26 @@ TRUSTED_PROXIES=172.18.0.1                     # your proxy's IP as the containe
 `TRUSTED_PROXIES` lets the sign-in and code lockout see the real visitor's address from
 `X-Real-IP` / `X-Forwarded-For`. Without it, all visitors look like the proxy.
 
+ZIP downloads and upload areas use the address in `SHARE_URL`. If that host leads to Immich itself, let the reverse
+proxy send the path `/og/` to port 8081 and everything else to Immich. Uploads arrive in parts of 8 MB; the
+proxy must let them through (in nginx: `client_max_body_size 10m;`).
+
+## Upload areas and ZIP downloads
+
+**Upload areas** collect photos and videos from others, for example after a party. You create an area with an
+expiry date and, if you like, a password, and send the link or QR code. Guests enter their name, upload from the
+browser and only see their own files. An interrupted upload continues where it stopped. Nothing reaches Immich until you take the files over:
+
+- **Into an album:** Smart Albums uploads the files to Immich and adds them to the album.
+- **Into a folder of your external library:** set `UPLOAD_FOLDER_MAP` and mount the library writable. Existing files are never overwritten.
+
+On request, each photo gets the description "Hochgeladen von …" (German for "uploaded by") and the tag `Upload/<area>/<guest>`.
+
+**ZIP downloads** pack a selection of photos into one file behind a link that is valid for 1, 7 or 30 days: originals or
+smaller previews, optionally with a password, without GPS data and with neutral file names. Expired files are deleted automatically.
+
+Both are stored in `./data`, so plan for the space: ZIP files until they expire, uploads until you take them over or delete them. The limits are in [All settings](#all-settings).
+
 ## Photos in an external library
 
 Smart Albums works with uploaded photos and with
@@ -171,11 +196,13 @@ Everything below is off until you set it. Empty means off.
 
 | Feature | Set in `.env` | Notes |
 |---|---|---|
-| E-mail to recipients | `SMTP_HOST`, `SMTP_FROM`, optional `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_REPLY_TO` | Settings › E-mail says what is missing. The password is never shown or logged. |
+| E-mail to people | `SMTP_HOST`, `SMTP_FROM`, optional `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_REPLY_TO` | Settings › E-mail says what is missing. The password is never shown or logged. |
 | Phone notifications | `NTFY_URL` (full topic URL), `NTFY_TOKEN` | via [ntfy](https://ntfy.sh): a message when a job fails; can also be set under Jobs |
 | Statistics | `UMAMI_URL`, `UMAMI_WEBSITE_ID` (admin), `UMAMI_LINKS_ID` (overview pages), `UMAMI_PUBLIC_ID` (gallery) | your own [Umami](https://umami.is) instance; overview pages report `/s/` only, never the code |
 | Album Creator | `TRIGGER_URL`, `TRIGGER_API_KEY` | run a folder album creator from the admin and set its schedule, see [below](#album-creator-trigger) |
-| Family of Immich tools | `FAMILY_ID`, `FAMILY_SECRET`, `FAMILY_COOKIE_DOMAIN`, `SHARES_API_KEY`, mounts `/family` and `/family-state` | one menu and one login across several Immich tools on subdomains of the same domain |
+| Upload into folders | `UPLOAD_FOLDER_MAP`, a writable mount of the library | without it, upload areas offer only the target "Album" |
+| Family of Immich tools | `FAMILY_ID`, `FAMILY_SECRET`, `FAMILY_COOKIE_DOMAIN`, `SMART_HUB_API_KEY`, mounts `/family` and `/family-state` | one menu and one login across several Immich tools on subdomains of the same domain; shared links, statistics, jobs and log of all tools in one place |
+| Contacts for all tools | `SMART_HUB_API_KEY` (same value in every tool) | Settings › Sync contacts: switch each tool on and enter its internal address; Smart Albums keeps the address book, the others fetch it |
 
 ### Album Creator trigger
 
@@ -217,6 +244,9 @@ Feature switches (default on): `SOURCES_ENABLED`, `TAGS_ENABLED`, `SMART_TAGS_EN
 | `TRUSTED_PROXIES` | empty | reverse proxy IPs whose `X-Real-IP` / `X-Forwarded-For` count, comma-separated |
 | `AUTH_SETUP_CODE` | random | fixed setup code instead of the one in the log (for automated setups only) |
 | `CONTAINER_NAME` | `immich-smart-albums` | name shown in the hint on the setup page |
+| `ZIP_MAX_GB` / `ZIP_TOTAL_GB` | `20` / `100` | largest single ZIP download / space for all of them |
+| `UPLOAD_TOTAL_GB` | `100` | space for all upload areas together |
+| `UPLOAD_FOLDER_MAP` | empty | `<library path in Immich>=<same folder in this container>`, e.g. `/mnt/photos=/photos` |
 | `LINK_FAIL_LIMIT` / `LINK_FAIL_WINDOW` / `LINK_BLOCK_MIN` | `10` / `600` / `60` | lockout after invalid overview codes: tries, window in seconds, minutes blocked |
 | `SMART_PORT` / `SMART_LINK_PORT` / `SMART_GALLERY_PORT` | `8080` / `8081` / `8082` | ports on the host (compose only) |
 | `DATA_DIR` | `/data` | data folder in the container |
@@ -229,8 +259,12 @@ Optional features: see the [table above](#optional-features).
 docker compose pull && docker compose up -d
 ```
 
-Your albums, recipients and settings stay in `./data`. What changed: [CHANGELOG](app/CHANGELOG.md)
+Your albums, contacts and settings stay in `./data`. What changed: [CHANGELOG](app/CHANGELOG.md)
 or **About** in the app's menu.
+
+**From 1.1.0:** if you use the family of Immich tools, rename `SHARES_API_KEY` to `SMART_HUB_API_KEY` in `.env` and take
+the new `compose.yaml`. The old name no longer works. For upload areas and ZIP downloads, add the
+[new permissions](#1-api-key) to your API key.
 
 ## Development
 
@@ -240,7 +274,7 @@ No dependencies besides Python 3.12 (Pillow for link previews is optional). The 
 ```bash
 python tests/test_app.py
 python tests/test_en_texts.py
-python -m unittest discover -s tests -p "test_family_*.py"
+for t in family_settings family_status contacts contacthub zipdl hub jobs monitor; do python tests/test_$t.py; done
 ```
 
 Run the app locally against the mock:

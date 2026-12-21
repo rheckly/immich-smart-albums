@@ -43,7 +43,7 @@ DEFAULTS = {"title": "Fotos", "albums": [], "download": False, "stripDate": Fals
             "descriptions": True, "map": [], "owner": "", "contact": "", "about": "", "names": {}, "hideDesc": []}
 # map: Alben, deren Orte auf der Karte erscheinen; owner/contact/about: Info-Seite mit Urheberrecht
 # names: {Ordner: Anzeigename}, hideDesc: Ordner ohne Beschreibung; beide bleiben, auch wenn der Ordner gerade nicht in der Galerie ist
-# „2024-06 Ferien“, „2026 10 30 - Caumasee“ -> „Ferien“, „Caumasee“; nur Jahre 1800–2099 und 9999 (Platzhalter), „1000 Seen“ bleibt
+# «2024-06 Ferien», «2026 10 30 - Caumasee» -> «Ferien», «Caumasee»; nur Jahre 1800–2099 und 9999 (Platzhalter), «1000 Seen» bleibt
 DATE_PREFIX = re.compile(r"^(?:1[89]\d\d|20\d\d|9999)(?:[-_. ]\d{2}){0,2}[\s_-]+")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PRIVATE_TAG = "nicht-öffentlich"  # Fotos mit diesem Tag in Immich nie in der Galerie
@@ -116,7 +116,7 @@ def build_index(cfg, found, library, built, added=None, descs=None):
     rows.sort(key=lambda r: r[2], reverse=True)
     # Anzeigename statt Ordnername, wo einer gesetzt ist: für Slug, Reihenfolge und Titel, der Ordner erscheint dann nirgends öffentlich.
     # Slug aus dem vollen Namen (bleibt gleich, auch wenn die Anzeige das Datum abschneidet).
-    # Reihenfolge der Alben = voller Name A–Z (mit Datum, also „2026 10 30 - …“ vor „Zurich“), Fotos ohne Ordner zuletzt
+    # Reihenfolge der Alben = voller Name A–Z (mit Datum, also «2026 10 30 - …» vor «Zurich»), Fotos ohne Ordner zuletzt
     names, hide = cfg.get("names") or {}, set(cfg.get("hideDesc") or [])
     label = lambda f: names.get(f) or f
     albums, nr, taken = [], {}, set()
@@ -331,7 +331,7 @@ class Gallery:
         self.start_sync(again=True)
 
     def owners(self):
-        """Slugs der Galerie-Links (für „Teilen nach Album“: nicht löschbar, weil verwaltet)."""
+        """Slugs der Galerie-Links (für «Teilen nach Album»: nicht löschbar, weil verwaltet)."""
         return {x["slug"]: "Öffentliche Galerie" for x in self.config()["links"].values() if x.get("slug")}
 
     # ---------------------------------------------------------------- Abgleich
@@ -360,7 +360,7 @@ class Gallery:
                 return out
 
     def private_tag(self):
-        """IDs der Tags „nicht-öffentlich“ oder „not-public“/„non-public“ (auch als Unter-Tag, z. B. „Galerie/nicht-öffentlich“), leer = gibt es nicht.
+        """IDs der Tags «nicht-öffentlich» oder «not-public»/«non-public» (auch als Unter-Tag, z. B. «Galerie/nicht-öffentlich»), leer = gibt es nicht.
         Schreibweise egal: gross/klein, Leerzeichen statt Bindestrich, oe statt ö, ö vom iPhone (o + ¨)."""
         def key(t):
             return slugify(unicodedata.normalize("NFC", t.rsplit("/", 1)[-1])).replace("-", "")
@@ -368,7 +368,7 @@ class Gallery:
         return [t["id"] for t in self.api("GET", "/tags") if want & {key(t.get("name") or ""), key(t.get("value") or "")}]
 
     def drop_private(self, album_id, name, assets, tag, hidden):
-        """Fotos mit dem Tag weglassen. Eigenes Album (z. B. „Public“): auch aus dem Album nehmen, sonst zeigt sie
+        """Fotos mit dem Tag weglassen. Eigenes Album (z. B. «Public»): auch aus dem Album nehmen, sonst zeigt sie
         der Immich-Link weiter. Ordner-Album des Album Creators: nur ausblenden (er legt sie wieder hinein) und melden."""
         hide = {a["id"] for a in self.assets(album_id, tag)}
         if not hide:
@@ -380,7 +380,7 @@ class Gallery:
             ids = sorted(hide)
             for i in range(0, len(ids), 500):
                 self.api("DELETE", f"/albums/{album_id}/assets", {"ids": ids[i:i + 500]})
-            self.log(f"Galerie: {len(ids)} Fotos mit Tag „{PRIVATE_TAG}“ aus Album «{name}» genommen")
+            self.log(f"Galerie: {len(ids)} Fotos mit Tag «{PRIVATE_TAG}» aus Album «{name}» genommen")
         return [a for a in assets if a["id"] not in hide]
 
     def ensure_link(self, cfg, album_id, links):
@@ -476,7 +476,7 @@ class Gallery:
         """again: läuft schon ein Abgleich, danach noch einer (er könnte die Änderung verpasst haben)."""
         self.again = self.again or (again and self.state["running"])
         if not self.state["running"]:
-            self.state["running"] = True  # Oberfläche sieht sofort „läuft“
+            self.state["running"] = True  # Oberfläche sieht sofort «läuft»
             threading.Thread(target=self.sync, daemon=True).start()
 
     def publish(self, data):
@@ -616,7 +616,7 @@ def make_handler(g, umami="", umami_origin="", public_url="", version=("", "")):
     """Öffentlicher Port der Galerie: Seite (/, /a/<Album>, /p/<Foto>, /a/<Album>/p/<Foto>), gallery.js, index.json,
     /thumb/<ID>, /preview/<ID>, /video/<ID> (von Immich durchgereicht, nur Fotos der Galerie),
     /qr.svg?p=<Pfad> (QR-Code für public_url + Pfad, nur eigene Adressen), /hearts.json, POST /heart {id, on} und /feed.xml (RSS).
-    umami: fertiger <script>-Tag (leer = kein Tracking), umami_origin dazu für die CSP; version: (Version, Datum) für die Fusszeile."""
+    umami: fertige <script>-Tags (leer = kein Tracking, {{HP_PATH}} = /galerie/ oder /galerie/foto), umami_origin dazu für die CSP; version: (Version, Datum) für die Fusszeile."""
     um = f" {umami_origin}" if umami_origin else ""
     # Kartenkacheln von OpenStreetMap, nur in der Kartenansicht
     csp = (f"default-src 'none'; script-src 'self'{um}; style-src 'unsafe-inline'; connect-src 'self'{um}; "
@@ -710,8 +710,8 @@ def make_handler(g, umami="", umami_origin="", public_url="", version=("", "")):
                     if not ic:
                         return self.send(404, "Kein Symbol".encode(), "text/plain; charset=utf-8")
                     return self.send(200, ic[1], ic[0], "public, max-age=86400")
-                if path == "/gallery.js":
-                    with open(os.path.join(HERE, "gallery.js"), "rb") as f:
+                if path in ("/gallery.js", "/hp-umami.js"):  # hp-umami.js: gemeinsamer Umami-Baustein aller Marken
+                    with open(os.path.join(HERE, path[1:]), "rb") as f:
                         return self.send(200, f.read(), "text/javascript; charset=utf-8")
                 if not parts or (len(parts) == 2 and parts[0] in ("a", "p")) or (len(parts) == 4 and parts[::2] == ["a", "p"]):
                     cfg, ic = g.config(), g.icon()
@@ -719,6 +719,7 @@ def make_handler(g, umami="", umami_origin="", public_url="", version=("", "")):
                             f'\n<link rel="icon" href="/apple-touch-icon.png?v={ic[2]}">') if ic else ""
                     with open(os.path.join(HERE, "gallery.html"), encoding="utf-8") as f:
                         page = f.read().replace("{{ICON}}", icon).replace("{{TITLE}}", html.escape(cfg["title"])).replace("{{UMAMI}}", umami).replace(
+                            "{{HP_PATH}}", "/galerie/foto" if "p" in parts[::2] else "/galerie/").replace(
                             "{{VERSION}}", html.escape(version[0])).replace("{{DATE}}", html.escape(version[1])).replace(
                             "{{OWNER}}", html.escape(" " + cfg.get("owner", "") if cfg.get("owner") else "")).replace(
                             "{{YEAR}}", str(datetime.now().year)).replace("{{OG}}", g.og_tags(public_url, parts, cfg["title"])).replace("{{INFO}}", info_html(cfg))  # zuletzt: Text von aussen

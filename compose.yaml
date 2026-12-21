@@ -1,5 +1,5 @@
 # Smart Albums: Immich albums that fill themselves (people, places, periods, folders and combinations),
-# with overview pages for your recipients and an optional public gallery.
+# with overview pages for the people you share with and an optional public gallery.
 # Quick start: copy .env.example to .env, fill in IMMICH_URL and IMMICH_API_KEY, then `docker compose up -d`.
 # First sign-in: see README.md ("First sign-in"). Everything else is optional.
 services:
@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}
-      DATA_DIR: /data                                     # albums, recipients, settings, sign-in
+      DATA_DIR: /data                                     # albums, contacts, settings, sign-in, ZIP files, uploads
       CONTAINER_NAME: immich-smart-albums                 # only for the hint on the first sign-in page
       # --- Immich (required) ---
       IMMICH_URL: ${IMMICH_URL:?Set IMMICH_URL in .env}
@@ -18,14 +18,19 @@ services:
       SYNC_INTERVAL_MIN: ${SYNC_INTERVAL_MIN:-30}
       # --- Public addresses (empty = local addresses, fine for a first try) ---
       SHARE_URL: ${SHARE_URL:-}                           # base of shared Immich links, e.g. https://links.example.com
-      OVERVIEW_URL: ${OVERVIEW_URL:-}                     # overview pages /s/<code> for recipients
+      OVERVIEW_URL: ${OVERVIEW_URL:-}                     # overview pages /s/<code>
       LINK_URL: ${LINK_URL:-}                             # how your reverse proxy reaches port 8081
       GALLERY_URL: ${GALLERY_URL:-}                       # public gallery (port 8082)
       IMMICH_LIBRARY: ${IMMICH_LIBRARY:-}                 # external library path as Immich sees it (gallery albums)
       # --- Sign-in and reverse proxy ---
       LOGIN_NAME: ${LOGIN_NAME:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}               # IP(s) of your reverse proxy as the container sees it
-      # --- Optional: e-mail to recipients (empty SMTP_HOST = no e-mail) ---
+      # --- Optional: ZIP downloads and upload areas (space limits in GB) ---
+      ZIP_MAX_GB: ${ZIP_MAX_GB:-20}
+      ZIP_TOTAL_GB: ${ZIP_TOTAL_GB:-100}
+      UPLOAD_TOTAL_GB: ${UPLOAD_TOTAL_GB:-100}
+      UPLOAD_FOLDER_MAP: ${UPLOAD_FOLDER_MAP:-}           # e.g. /mnt/photos=/photos, with the mount below
+      # --- Optional: e-mail to people (empty SMTP_HOST = no e-mail) ---
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
@@ -48,15 +53,17 @@ services:
       FAMILY_ID: ${FAMILY_ID:-}
       FAMILY_SECRET: ${FAMILY_SECRET:-}
       FAMILY_COOKIE_DOMAIN: ${FAMILY_COOKIE_DOMAIN:-}
-      SHARES_API_KEY: ${SHARES_API_KEY:-}
+      SMART_HUB_API_KEY: ${SMART_HUB_API_KEY:-}           # same value in every tool of the family
     volumes:
       - ./data:/data
+      # Optional: external library, writable, to take uploads into folders (see UPLOAD_FOLDER_MAP):
+      # - /path/to/photos:/photos
       # Optional family register and shared login lockout (see README, "Family"):
       # - ./family:/family:ro
       # - ./family/state:/family-state
     ports:
       - "${SMART_PORT:-8080}:8080"                        # admin (only you; keep it off the internet)
-      - "${SMART_LINK_PORT:-8081}:8081"                   # overview pages for your recipients (public)
+      - "${SMART_LINK_PORT:-8081}:8081"                   # overview pages, ZIP downloads, upload areas (public)
       - "${SMART_GALLERY_PORT:-8082}:8082"                # public gallery (optional)
     # Optional: if Immich runs in Docker on the same host, join its network and use
     # IMMICH_URL=http://immich_server:2283. Uncomment both blocks and check the network name

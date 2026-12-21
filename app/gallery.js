@@ -11,7 +11,7 @@
   const dayLabel = d => d === ymd(Date.now()) ? 'Heute' : d === ymd(Date.now() - 864e5) ? 'Gestern' : WEEKDAY.format(new Date(d + 'T12:00'));
   const CHUNK = 400;  // so viele Fotos auf einmal, weitere beim Scrollen
   let D = null, bySlug = {}, shown = [], done = 0, layoutW = 0, lbIdx = -1, drawn = '', months = [], hearts = {}, years = [];
-  const NEW = '_neu';  // eigenes „Album“ für neue Fotos; Ordner-Slugs beginnen nie mit _
+  const NEW = '_neu';  // eigenes «Album» für neue Fotos; Ordner-Slugs beginnen nie mit _
 
   // Neu seit dem letzten Besuch: nur im Browser gemerkt; nach 1 h Pause zählt es als neuer Besuch, beim ersten Besuch ist nichts neu
   let since = Date.now() / 6e4 | 0;
@@ -143,7 +143,7 @@
     months = [];
     if ($('#tl')) for (let i = 0; i < shown.length; i++) {
       const m = shown[i][2].slice(0, 7);
-      if (!m) break;  // „Ohne Datum“ steht zuletzt
+      if (!m) break;  // «Ohne Datum» steht zuletzt
       if (!months.length || months[months.length - 1].m !== m) months.push({m, i, n: 0});
       months[months.length - 1].n++;
     }
@@ -266,7 +266,6 @@
       '<a class="attr" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap-Mitwirkende</a>';
     fit(pts, 2);
     draw();
-    if (window.umami) umami.track('Karte');
   }
   function draw() {
     const w = M.el.clientWidth, h = M.el.clientHeight, n = 2 ** M.z, x0 = M.x - w / 2, y0 = M.y - h / 2;
@@ -341,6 +340,7 @@
     if (!shown.some(a => a[0] === id)) shown = D.assets;
     lbIdx = shown.findIndex(a => a[0] === id);
     if (lbIdx < 0) return close(true);
+    if (window.hp) hp.page('/galerie/foto');  // Umami: fester Pfad, nie die Foto-ID
     show();
   }
   function show() {
@@ -349,7 +349,7 @@
       ? `<video controls autoplay playsinline ${D.download ? '' : 'controlslist="nodownload" disablepictureinpicture'} poster="${img(a, 'preview')}" src="${video(a)}"></video>`
       : `<img alt="" src="${img(a, 'preview')}">`;
     $('#lb img')?.addEventListener('contextmenu', e => D.download || e.preventDefault());
-    const copy = $('aside .cr').textContent.split(' · ')[0];  // „© 2026 Name“, ohne Namen weglassen
+    const copy = $('aside .cr').textContent.split(' · ')[0];  // «© 2026 Name», ohne Namen weglassen
     $('#cap').textContent = [al ? al.name : '', a[2] ? DAY.format(new Date(a[2])) : '', /^© \d{4} ./.test(copy) ? copy : '']
       .filter(Boolean).join(' · ');
     heartBtn();
@@ -362,6 +362,7 @@
     $('#lb').classList.remove('on');
     $('#lbm').innerHTML = '';
     lbIdx = -1;
+    if (window.hp) hp.page('/galerie/');
     if (!silent && state().photo) history.pushState(null, '', url({...state(), photo: ''}));
   }
   const step = d => {
@@ -386,7 +387,6 @@
     $('#lb .p').textContent = on ? '❚❚' : '▶';
     if (on) {
       if (document.fullscreenEnabled && !document.fullscreenElement) $('#lb').requestFullscreen().catch(() => {});
-      if (window.umami) umami.track('Diashow');
     } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     tick();
   }
@@ -411,7 +411,7 @@
     } catch (e) { return; }
     mine[on ? 'add' : 'delete'](id);
     try { localStorage.setItem('hearts', JSON.stringify([...mine])); } catch (e) {}
-    if (on && window.umami) umami.track('Herz');
+    if (on && window.hp) hp.track('Like');
     if (lbIdx >= 0 && shown[lbIdx][0] === id) heartBtn();
   }
   $('#lb .h').onclick = heart;
@@ -424,7 +424,7 @@
     $('#qrCopy').textContent = 'Link kopieren';
     $('#qr').classList.add('on');
     if (playing) play(false);
-    if (window.umami) umami.track('QR-Code');
+    if (window.hp) hp.track('Geteilt', {art: 'qr'});
   }
   $('#share').onclick = $('#lb .q').onclick = qr;
   $('#qrClose').onclick = () => $('#qr').classList.remove('on');
@@ -459,13 +459,8 @@
   $('#vMap').onclick = () => go({view: 'map'});
   $('#year').onchange = e => go({y: e.target.value}, true);
   $('#type').onchange = e => go({t: e.target.value}, true);
-  // Umami zählt Seitenaufrufe ohne ?q= (data-exclude-search); die Suche geht als Ereignis, erst nach einer Tipp-Pause
-  let qTimer;
-  const search = v => {
-    go({q: v.trim()}, true);
-    clearTimeout(qTimer);
-    qTimer = setTimeout(() => state().q && window.umami && umami.track('Suche', {q: state().q}), 1500);
-  };
+  // Umami zählt Seitenaufrufe ohne ?q= (data-exclude-search); der Suchtext geht nie an Umami
+  const search = v => go({q: v.trim()}, true);
   $('#q').oninput = e => search(e.target.value);
   // Suche über den Alben (wird mit der Ansicht neu gezeichnet, daher über #main)
   $('#main').addEventListener('input', e => { if (e.target.id === 'aq') search(e.target.value); });

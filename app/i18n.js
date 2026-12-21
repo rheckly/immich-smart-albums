@@ -36,6 +36,14 @@ function setLang(l) {
 }
 function onLang() { /* Sprachwechsel lädt neu, nichts nachzuzeichnen */ }
 
+// ---- Einzahl im Englischen (Globales Design 1.0.151): «1 <Mehrzahl>» wird zur Einzahl, auch in Bereichen mit eigenen Texten
+// (data-en-one, z. B. Statistik 1.0.152), die sonst nicht übersetzt werden
+const ONE = { folders: "folder", libraries: "library", albums: "album", photos: "photo", videos: "video", recipients: "recipient",
+  links: "link", suggestions: "suggestion", people: "person", tags: "tag", errors: "error", views: "view",
+  days: "day", works: "work", likes: "like" };
+const reOne = new RegExp(`(^|[^\\d.,'’])1 (${Object.keys(ONE).join("|")})\\b`, "g");
+const one = s => s.replace(reOne, (_, a, w) => `${a}1 ${ONE[w]}`);
+
 // ---- Übersetzen über den deutschen Text
 const T = (() => {
   if (lang === "de") return s => s;
@@ -49,10 +57,6 @@ const T = (() => {
     } else exact.set(de, en);
   }
   pats.sort((a, b) => b.fixed - a.fixed);  // längster fester Text zuerst: genauere Muster gewinnen
-  const ONE = { folders: "folder", libraries: "library", albums: "album", photos: "photo", videos: "video", recipients: "recipient",
-    links: "link", suggestions: "suggestion", people: "person", tags: "tag", errors: "error", views: "view" };
-  const reOne = new RegExp(`(^|[^\\d.,'’])1 (${Object.keys(ONE).join("|")})\\b`, "g");
-  const one = s => s.replace(reOne, (_, a, w) => `${a}1 ${ONE[w]}`);
   function tr(s) {
     if (!s || !/[A-Za-zÄÖÜäöü]/.test(s)) return s;
     const hit = cache.get(s);
@@ -85,14 +89,24 @@ if (lang !== "de") {
   const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
   const ATTRS = ["placeholder", "title", "aria-label"];
   const keep = el => !el || el.closest('[translate="no"]') || SKIP.has(el.tagName);
+  const oneEl = el => el && el.closest("[data-en-one]");
+  function oneNode(n) {  // nur Einzahl, für data-en-one (eigene Texte, sonst translate="no")
+    const fix = x => { const v = one(x.nodeValue); if (v !== x.nodeValue) x.nodeValue = v; };
+    const fixT = el => { const v = el.getAttribute("title"); if (v) { const e = one(v); if (e !== v) el.setAttribute("title", e); } };
+    if (n.nodeType === 3) return fix(n);
+    fixT(n);
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let x = w.nextNode(); x; x = w.nextNode()) if (x.nodeType === 3) fix(x); else fixT(x);
+  }
   function trNode(n) {
     if (n.nodeType === 3) {
-      if (keep(n.parentElement)) return;
+      if (keep(n.parentElement)) { if (oneEl(n.parentElement)) oneNode(n); return; }
       const v = T(n.nodeValue);
       if (v !== n.nodeValue) n.nodeValue = v;
       return;
     }
-    if (n.nodeType !== 1 || keep(n)) return;
+    if (n.nodeType !== 1) return;
+    if (keep(n)) { if (oneEl(n)) oneNode(n); return; }
     trAttrs(n);
     const w = document.createTreeWalker(n, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: x => (x.nodeType === 1 && (SKIP.has(x.tagName) || x.getAttribute("translate") === "no")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
@@ -114,7 +128,7 @@ if (lang !== "de") {
       for (const m of list) {
         if (m.type === "childList") m.addedNodes.forEach(trNode);
         else if (m.type === "characterData") trNode(m.target);
-        else if (m.type === "attributes" && !keep(m.target)) trAttrs(m.target);
+        else if (m.type === "attributes") { if (!keep(m.target)) trAttrs(m.target); else if (oneEl(m.target)) oneNode(m.target); }
       }
     }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   };

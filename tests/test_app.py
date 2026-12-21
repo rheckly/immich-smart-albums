@@ -1,5 +1,6 @@
 """Testet app.py gegen die Immich-3.3.5-Attrappe (mock_immich.py).  Aufruf: python tests/test_app.py"""
 import base64, hashlib, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
+_OLDKEY = "SHARES" + "_API_KEY"  # alter Name (bis 1.0.171), zusammengesetzt, damit er im Code nicht mehr vorkommt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "app", "app.py")
@@ -10,7 +11,7 @@ def free_port():
 
 
 sys.path.insert(0, HERE)
-MOCK, PORT, LPORT, GPORT = free_port(), free_port(), free_port(), free_port()  # freie Ports: unter Windows teilen sich sonst Reste alter Läufe den Port
+MOCK, PORT, LPORT, GPORT, EVP = free_port(), free_port(), free_port(), free_port(), free_port()  # EVP: Events-Protokoll (1.0.175)  # freie Ports: unter Windows teilen sich sonst Reste alter Läufe den Port
 data = tempfile.mkdtemp()
 os.makedirs(os.path.join(data, "family-state"))  # Anmeldesperre der Familie (Entscheid 33), gemeinsame Datei
 env = dict(os.environ, CONNECT_KEY="connkey", IMMICH_URL=f"http://127.0.0.1:{MOCK}", IMMICH_API_KEY="testkey", DATA_DIR=data, PORT=str(PORT), SYNC_INTERVAL_MIN="999",
@@ -19,9 +20,9 @@ env = dict(os.environ, CONNECT_KEY="connkey", IMMICH_URL=f"http://127.0.0.1:{MOC
            SHARE_URL="https://links.example.test", PREVIEW_PIP="0",
            FAMILY_FILE=os.path.join(data, "family.json"), FAMILY_ID="smart",
            FAMILY_STATE_DIR=os.path.join(data, "family-state"), TRUSTED_PROXIES="198.51.100.30",
-           FAMILY_SECRET="familie.test.0123.4567.89", FAMILY_COOKIE_DOMAIN=".example.test", FAMILY_SSO="on", SHARES_API_KEY="shares-test-key", VALID_CHECK_SEC="1",
-           STATS_BRANDS="mosaik,collage,reels,timelapse,puzzle", EVENTS_ADMIN_URL="https://events.example.test",
-           UMAMI_URL="https://umami.example.test/", UMAMI_WEBSITE_ID="id-adm", UMAMI_LINKS_ID="id-lnk", UMAMI_ID_GALLERY="id-gal")  # Galerie bewusst alter Name: Übergang 1.0.68
+           FAMILY_SECRET="familie.test.0123.4567.89", FAMILY_COOKIE_DOMAIN=".example.test", FAMILY_SSO="on", SMART_HUB_API_KEY="shares-test-key", VALID_CHECK_SEC="1",
+           STATS_BRANDS="mosaik,collage,reels,timelapse,puzzle", KIOSK_WATCH_SEC="0", KIOSK_DOWN_MIN="0", MONITOR_HISTORY_MIN="0", STORE_SYNC_MIN="0", STORE_PROTOCOL_MIN="0", EVENTS_ADMIN_URL="https://events.example.test", EVENTS_INTERNAL_URL=f"http://127.0.0.1:{EVP}/",
+           UMAMI_URL="https://umami.example.test/", UMAMI_WEBSITE_ID="id-adm", UMAMI_LINKS_ID="id-lnk", UMAMI_ID_GALLERY="id-gal", BOARD_KEY="board-test-key")  # Galerie bewusst alter Name: Übergang 1.0.68
 for _k in [k for k in env if k.startswith("SMTP_") or k == "MAIL_REPLY_TO"]:
     env.pop(_k)  # E-Mail im App-Lauf bewusst nicht eingerichtet (1.0.124)
 procs = [subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "mock_immich.py"), str(MOCK)]),
@@ -38,7 +39,29 @@ for _ in range(120):  # warten, bis App und Mock antworten (statt fester 1,5 s: 
 COOKIE = ""  # Sitzung nach der Anmeldung (Verwaltung nur angemeldet)
 
 
+STORE_READS = {"/api/links": "collect", "/api/stats": "collect", "/api/protocol/all": "protocol"}  # lesen den Marken-Speicher
+
+
+def store_sync(job="collect"):
+    """Sammellauf von Hand (wie «Jetzt synchronisieren») und warten, bis er fertig ist."""
+    before = raw_call("GET", f"/api/store?job={job}")["at"]
+    raw_call("POST", "/api/store/sync", {"job": job})
+    for _ in range(400):
+        st = raw_call("GET", f"/api/store?job={job}")
+        if not st["running"] and st["at"] != before:
+            return st
+        time.sleep(0.05)
+    raise AssertionError(f"Sammellauf {job} nicht fertig: {st}")
+
+
 def call(m, path, body=None, base=f"http://127.0.0.1:{PORT}"):
+    """Wie raw_call; Geteilte Links, Statistik und Protokoll lesen vorher einen frischen Stand (Sammellauf von Hand)."""
+    if m == "GET" and base == f"http://127.0.0.1:{PORT}" and path.split("?")[0] in STORE_READS:
+        store_sync(STORE_READS[path.split("?")[0]])
+    return raw_call(m, path, body, base)
+
+
+def raw_call(m, path, body=None, base=f"http://127.0.0.1:{PORT}"):
     req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), method=m,
                                  headers={"Content-Type": "application/json", "x-api-key": "testkey",
                                           "Cookie": f"sa_session={COOKIE}"})
@@ -47,6 +70,12 @@ def call(m, path, body=None, base=f"http://127.0.0.1:{PORT}"):
             c = r.read(); return json.loads(c) if c else None
     except urllib.error.HTTPError as e:
         raise AssertionError(f"{m} {path}: {e.code} {e.read().decode()}")
+
+
+def datetime_end(day):
+    """Ablauf wie zipdl.day_end: 23:59:59 Lokalzeit als ISO UTC."""
+    from datetime import datetime as _dt, timezone as _tz
+    return _dt.fromisoformat(day + "T23:59:59").astimezone(_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def call_err(*a):
@@ -174,8 +203,11 @@ try:
     check("Ohne Anmeldung: Seite -> /login, API 401", web("GET", "/")[2]["Location"] == "/login"
           and web("GET", "/api/defs")[0] == 401 and web("GET", "/api/defs", cookie="erfunden")[0] == 401)
     code = auth.totp(secret, step() + 1)  # Schritt der Einrichtung ist verbraucht
-    st, body, _ = web("POST", "/login", {"user": "roger", "pw": "falsch-falsch", "code": code})
+    st, body, _ = web("POST", "/login", {"user": "roger", "pw": "falsch-falsch", "code": code, "next": "jobs"})
     check("Anmeldung: falsches Passwort", st == 401 and "falsch" in body)
+    check("Anmeldung 1.0.207: Ansicht (#jobs) bleibt nach dem Fehlversuch im Formular", 'name="next" value="jobs"' in body)
+    st2, body2, _ = web("POST", "/login", {"user": "rogerx", "pw": "geheim-geheim", "code": code, "next": "//evil.example"})
+    check("Anmeldung 1.0.207: fremde Adresse wird nicht mitgenommen", st2 == 401 and 'name="next" value=""' in body2 and "evil" not in body2)
     st, body, _ = web("POST", "/login", {"user": "rogerx", "pw": "geheim-geheim", "code": code})
     check("Anmeldung: falscher Benutzer", st == 401)
     st, body, hd = web("POST", "/login", {"user": "roger", "pw": "geheim-geheim", "code": code},
@@ -199,7 +231,8 @@ try:
     check("Angemeldet: /login leitet in die App (Browser-Zurück, 1.0.103)", st == 303 and hd["Location"] == "/", st)
     st, body, hd = web("GET", "/login")
     import hashlib as _hl, base64 as _b64
-    _bj = "addEventListener('pageshow',function(e){if(e.persisted)location.reload()})"
+    _bj = ("addEventListener('pageshow',function(e){if(e.persisted)location.reload()});"  # 1.0.207: dazu Ansicht als next
+           "(function(){var n=document.getElementById('next'),h=location.hash.slice(1);if(n&&!n.value&&/^[a-z0-9_-]{1,40}$/.test(h))n.value=h})()")
     check("Anmeldeseite: bfcache-Handler (pageshow → neu laden) mit Hash in der CSP (1.0.103)",
           f"<script>{_bj}</script>" in body
           and "'sha256-" + _b64.b64encode(_hl.sha256(_bj.encode()).digest()).decode() + "'" in hd["Content-Security-Policy"], hd["Content-Security-Policy"])
@@ -214,9 +247,15 @@ try:
           _r.stdout[-1500:] + _r.stderr[-500:])
     check("Abmelden und abgelaufene Sitzung springen mit location.replace zur Anmeldung (1.0.103)",
           'location.replace("/login")' in _pj and 'location.assign("/login")' not in _pj
-          and "location.replace(t.login)" in _ix and "location.href=t.login" not in _ix)
+          and "location.replace(t.login+(t.login==='/login'?location.hash:''))" in _ix and "location.href=t.login" not in _ix)
     st, body, _ = web("GET", "/", cookie=COOKIE)
     check("Angemeldet: Verwaltung mit Abmelden", st == 200 and 'id="profile"' in body and '/profile.js' in body, st)
+    _gs, _, _gh = web("GET", "/go/board")
+    _as, _, _ah = web("GET", "/go/board?zeit=7d&marke=reels&theme=&x=1", cookie=COOKIE)
+    check("/go/board (1.0.187): ohne Anmeldung zur Anmeldung, angemeldet 303 aufs Board mit Schlüssel, zeit/verlauf/marke/theme durchgereicht, no-store und no-referrer",
+          _gs == 303 and _gh.get("Location") == "/login" and _as == 303
+          and _ah.get("Location") == "/board?k=board-test-key&zeit=7d&marke=reels"
+          and _ah.get("Cache-Control") == "no-store" and _ah.get("Referrer-Policy") == "no-referrer", (_gs, _gh.get("Location"), _as, _ah.get("Location")))
 
     people = call("GET", "/api/people")
     check("Personen ohne Namen ausgeblendet", [p["name"] for p in people] == ["Anna", "Ben", "Cara"], people)
@@ -446,6 +485,14 @@ try:
     pt = call("POST", SP, {"rule": may, "target": r1["albumId"]})
     check("Suche: Vorschau mit Ziel kennt «schon im Album» (82 neu, 18 drin)",
           pt["dup"] == 18 and pt["new"] == 82 and set(pt["inTarget"]) <= set(alb["assets"]) and len(pt["inTarget"]) == 18, (pt.get("dup"), pt.get("new")))
+    rc = call("GET", "/api/search-album/recent")["albums"]
+    check("Suche: «Zuletzt erstellt» mit Name, Anzahl, Regel, Abwahl für «Suche bearbeiten» (AC6, 1.0.153)",
+          rc and rc[0]["albumId"] == r1["albumId"] and rc[0]["name"] == "Anna · Mai 2022" and rc[0]["count"] == 18 and rc[0]["created"]
+          and rc[0]["rule"]["items"][1] == {"period": {"years": [2022], "months": [5]}} and sorted(rc[0]["exclude"]) == sorted(pv["ids"][:2])
+          and rc[0]["exact"] is False, rc[:1])
+    pe = call("POST", SP, {"rule": may22, "target": r1["albumId"], "exclude": rc[0]["exclude"] + ["a-gibts-nicht"]})
+    check("Suche bearbeiten: Vorschau meldet früher abgewählte Treffer (exIn), nichts Neues seit dem letzten Mal",
+          sorted(pe["exIn"]) == sorted(pv["ids"][:2]) and pe["new"] == 0 and pe["dup"] == 18, (pe.get("exIn"), pe.get("new")))
     r2 = call("POST", "/api/search-album/run", {"rule": may, "target": r1["albumId"], "count": 99})
     check("Suche: bestehendes Album ergänzt (82 neu, 18 doppelt), Ergebnis geändert gemeldet",
           r2["added"] == 82 and r2["duplicates"] == 18 and r2["changed"] and r2["count"] == 100, r2)
@@ -521,6 +568,62 @@ try:
     sg = call("GET", "/api/suggest?type=city&country=Switzerland")
     check("Vorschläge Städte nach Land eingegrenzt", "Zürich" in sg and "Paris" not in sg, sg)
     check("Vorschläge: unbekannter Typ abgelehnt", "country" in call_err("GET", "/api/suggest?type=x"))
+
+    # --- Merkmale: Kamera, Bewertung, Favorit, Art (1.0.157) ----------------------------------------
+    # Attrappe: Kamera nach (i//2)%4: Sony ILCE-7M3 (FE 24-70mm), Apple iPhone 13, Sony ILCE-6400, keine;
+    # Sterne i%6 (0 = keine), Favorit i%9 == 0, Live Photo i%10 == 3, Video i%10 == 7
+    pc = lambda *items, without=(), op="and": call("POST", "/api/preview", {"rule": {"op": op, "items": list(items), "without": list(without)}})["count"]
+    sony, m7, m64 = {"camera": {"make": "Sony"}}, {"camera": {"make": "Sony", "model": "ILCE-7M3"}}, {"camera": {"model": "ILCE-6400"}}
+    r4, fav = {"rating": 4}, {"favorite": True}
+    check("Merkmal: Kamera-Hersteller Sony = 1249", pc(sony) == 1249)
+    check("Merkmal: Kamera Sony ILCE-7M3 = 624", pc(m7) == 624)
+    check("Merkmal: Objektiv mit Anna = 299", pc(A, {"camera": {"lens": "FE 24-70mm F2.8 GM"}}) == 299)
+    check("Merkmal: Anna ab 4 ★ = 400", pc(A, r4) == 400)
+    check("Merkmal: Anna ab 4 ★ ohne Ben = 333 (ein Filter mit none)", pc(A, r4, without=[B]) == 333)
+    check("Merkmal: Anna Favorit = 133", pc(A, fav) == 133)
+    # Mock: Favoriten haben 3 Sterne oder keine Bewertung (null zählt bei «ab n» nicht)
+    f3 = pc(fav, {"rating": 3})
+    check("Merkmal: Favorit ab 3 ★ = ab 1 ★, ab 4 ★ keine, ohne Bewertung nicht dabei",
+          0 < f3 < pc(fav) and f3 == pc(fav, {"rating": 1}) and pc(fav, {"rating": 4}) == 0, f3)
+    check("Merkmal: Videos = 249, Live Photos = 250", pc({"kind": "video"}) == 249 and pc({"kind": "live"}) == 250)
+    check("Merkmal: Anna ohne Videos = 1078", pc(A, without=[{"kind": "video"}]) == 1078)
+    check("Merkmal: Anna, Sony ohne ILCE-6400 = 299", pc(A, sony, without=[m64]) == 299)
+    check("Merkmal: Apple oder Favorit = 833 (ODER über Merkmale)", pc({"camera": {"make": "Apple"}}, fav, op="or") == 833)
+    check("Merkmal: zwei Kameras mit UND = 0 (getrennt gesucht, nicht überschrieben)", pc(A, sony, {"camera": {"make": "Apple"}}) == 0)
+    check("Merkmal: Anna Live Photos = 120, Foto und Live zusammen", pc(A, {"kind": "live"}) == 120 and pc(A, {"kind": "live"}, {"kind": "image"}) == 120)
+    for bad, word in (({"rating": 6}, "Sterne"), ({"rating": True}, "Sterne"), ({"favorite": False}, "Favorit"),
+                      ({"kind": "audio"}, "Medienart"), ({"camera": {"make": " "}}, "Kamera")):
+        check(f"Merkmal ungültig abgelehnt: {bad}", word in call_err("POST", "/api/preview", {"rule": {"op": "and", "items": [A, bad]}}))
+    check("Merkmal nur im Typ Kombination", "Kombination" in err("person", {"op": "and", "items": [A, r4]}))
+    sg = call("GET", "/api/suggest?type=camera-make")
+    check("Vorschläge Kamera-Hersteller", sg == ["Apple", "Sony"], sg)
+    sg = call("GET", "/api/suggest?type=camera-model&make=Sony")
+    check("Vorschläge Kamera-Modelle nach Hersteller", sg == ["ILCE-6400", "ILCE-7M3"], sg)
+    sg = call("GET", "/api/suggest?type=camera-lens-model&make=Sony&model=ILCE-7M3")
+    check("Vorschläge Objektive nach Modell", sg == ["FE 24-70mm F2.8 GM"], sg)
+
+    best = {"op": "and", "items": [A, r4], "without": [{"kind": "video"}]}
+    did = call("POST", "/api/defs", {"name": "Anna beste", "type": "combo", "rule": best})["id"]
+    d = wait_sync(did)
+    alb = next(a for a in mock()["albums"] if a["albumName"] == "Anna beste")
+    n0 = d["lastCount"]
+    check("Merkmal Exakt: Anna ab 4 ★ ohne Videos im Album, Regel gespeichert",
+          n0 == pc(A, r4, without=[{"kind": "video"}]) and len(alb["assets"]) == n0 and d["rule"]["items"][1] == r4, (n0, d.get("lastError")))
+    call("POST", "/api/debug/asset", {"asset": "a4", "rating": 1}, base=M)  # a4 hatte 4 ★
+    call("POST", "/api/debug/asset", {"asset": "a2", "rating": 5}, base=M)  # a2 hatte 2 ★
+    call("POST", f"/api/defs/{did}/sync")
+    d = wait_sync(did, (d["lastAdded"], d["lastRemoved"], d["lastCount"]))
+    alb = next(a for a in mock()["albums"] if a["albumName"] == "Anna beste")
+    check("Merkmal Exakt: geänderte Bewertung nimmt raus und legt rein", "a4" not in alb["assets"] and "a2" in alb["assets"]
+          and d["lastCount"] == n0, (d.get("lastAdded"), d.get("lastRemoved")))
+    call("POST", "/api/debug/asset", {"asset": "a2", "rating": 2}, base=M)
+    call("PUT", f"/api/defs/{did}", {"name": "Anna beste", "type": "combo", "rule": best, "mode": "add"})  # gleicht gleich ab
+    d = wait_sync(did, (d["lastAdded"], d["lastRemoved"], d["lastCount"]))
+    alb = next(a for a in mock()["albums"] if a["albumName"] == "Anna beste")
+    check("Merkmal Nur ergänzen: Foto bleibt im Album, auch wenn es nicht mehr passt", "a2" in alb["assets"] and "a4" not in alb["assets"])
+    call("DELETE", f"/api/defs/{did}?album=1")
+    for aid in ("a2", "a4"):
+        call("POST", "/api/debug/asset", {"asset": aid, "rating": int(aid[1:])}, base=M)  # wie vorher (i%6)
     call("DELETE", "/api/debug/people/p-ben", base=M)  # wie vor dem Block: Ben gelöscht
 
     # --- Ältere Freigaben: Link-Codes aus link_codes.json (seit 1.0.142 ohne Umstellung aus dem alten Export) ---
@@ -676,21 +779,21 @@ try:
     check("Oberfläche: Kopfzeile mit Marke links, Profil (Hell/Dunkel, Sprache) rechts, Boxen links, Panel rechts",
           html_src.index('<header class="top">') < html_src.index('class="brandText"><h1>Smart Albums</h1>') < html_src.index('id="profile"') < html_src.index('</header>')
           and 'id="left"' in html_src and 'id="viewPanel"' in html_src and 'id="themeBtn"' not in html_src and "data-theme" in html_src)
-    # profile.js ist 1:1 aus Mosaik übernommen (Vorlage für alle Marken). Liegt Mosaik daneben, müssen sie gleich sein (Zeilenenden egal)
+    # profile.js ist 1:1 der gemeinsame Baustein. Liegt er daneben, müssen sie gleich sein (Zeilenenden egal)
     def _read(path):
         with open(path, encoding="utf-8") as f:
             return f.read().replace(chr(13) + chr(10), chr(10))
-    mosaik_profile = os.path.join(HERE, "..", "..", "immich-mosaik", "app", "profile.js")
-    if os.path.isfile(mosaik_profile):
-        check("profile.js gleich wie in Mosaik", _read(os.path.join(HERE, "..", "app", "profile.js")) == _read(mosaik_profile))
+    bau_profile = os.path.join(HERE, "..", "..", "immich-tools-template", "bausteine", "src", "profile.js")
+    if os.path.isfile(bau_profile):
+        check("profile.js gleich wie im Baustein", _read(os.path.join(HERE, "..", "app", "profile.js")) == _read(bau_profile))
     else:
-        print("SKIP profile.js gleich wie in Mosaik (immich-mosaik liegt nicht daneben)")
-    # family.py ebenso Byte für Byte aus Mosaik (Register, Familien-Login, Anmeldesperre); die eigene id setzt app.py
-    mosaik_family = os.path.join(HERE, "..", "..", "immich-mosaik", "app", "family.py")
-    if os.path.isfile(mosaik_family):
-        check("family.py gleich wie in Mosaik", _read(os.path.join(HERE, "..", "app", "family.py")) == _read(mosaik_family))
+        print("SKIP profile.js gleich wie im Baustein (immich-tools-template liegt nicht daneben)")
+    # family.py ebenso Byte für Byte aus dem gemeinsamen Baustein (Register, Familien-Login, Anmeldesperre); die eigene id setzt app.py
+    bau_family = os.path.join(HERE, "..", "..", "immich-tools-template", "bausteine", "src", "family.py")
+    if os.path.isfile(bau_family):
+        check("family.py gleich wie im Baustein", _read(os.path.join(HERE, "..", "app", "family.py")) == _read(bau_family))
     else:
-        print("SKIP family.py gleich wie in Mosaik (immich-mosaik liegt nicht daneben)")
+        print("SKIP family.py gleich wie im Baustein (immich-tools-template liegt nicht daneben)")
     # profile.js fällt nicht auf einen Markennamen zurück: jeder Profil-Platz nennt Buchstabe und Dienst selbst
     slots = []
     for name in sorted(os.listdir(os.path.join(HERE, "..", "app"))):
@@ -699,9 +802,9 @@ try:
     check("Profil-Plätze mit data-letter, data-service und data-logout=/logout", slots and all(
         re.search(r'data-letter="\w"', x) and 'data-service="Smart Albums"' in x and 'data-logout="/logout"' in x for x in slots), slots)
     check("Oberfläche: Box «Protokoll» unter «Einstellungen» (Entscheid 112b), Panel Wann/Wer/Was, Filter, CSV",
-          html_src.index('id="box_einstellungen"') < html_src.index('id="box_protokoll"')  # Entscheid 112b: Gruppe System
-          and "protokoll:['protokoll','tLog','Protokoll']" in html_src and "[['when','Wann'],['who','Wer'],['what','Was']]" in html_src
-          and "Alle Personen" in html_src and "/api/protocol.csv" in html_src)
+          html_src.index('data-v="einstellungen"') < html_src.index('data-v="protokoll"')  # Entscheid 112b, seit 1.0.178 Zeilen in Administration
+          and "protokoll:['protokoll','tLog','Protokoll']" in html_src and "[['when','Wann'],...(many?[['src','Quelle']]:[]),['who','Wer'],['what','Was']]" in html_src
+          and "Alle Personen" in html_src and "function logCsv(" in html_src and "text/csv" in html_src)  # CSV seit 1.0.172 aus der gezeigten Liste
     check("Oberfläche: Widerrufen nur mit Aktion revoke", "can('revoke')" in html_src and "/revoke`" in html_src)
     check("Oberfläche: Events nur noch als Link auf die eigene Verwaltung", 'id="ev"' not in html_src and "/api/events" not in html_src and "evRender" not in html_src
           and 'href="{{EVENTS_ADMIN_URL}}" target="_blank" rel="noopener"' in html_src)
@@ -757,6 +860,26 @@ try:
                    {"id": "evil", "name": "x", "url": "javascript:alert(1)"},
                    {"id": "weg", "name": "x", "url": "https://weg.example.test", "new_path": "//fremd.example.test"}], f)
     fam = call("GET", "/api/family")
+
+    # Kontakt-Abgleich mit dem gemeinsamen Schlüssel (1.0.231): Name im Header, nur eingeschaltete Marken aus family.json
+    def ct_int(key="shares-test-key", brand="mosaik"):
+        h = {"Authorization": f"Bearer {key}", **({"X-Contacts-Brand": brand} if brand else {})}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/api/internal/contacts?since=0", headers=h)) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+    ct_off = ct_int()
+    ct_row0 = next(x for x in call("GET", "/api/contacts/hub")["sync"] if x["brand"] == "mosaik")
+    ct_row1 = next(x for x in call("PUT", "/api/contacts/hub", {"brand": "mosaik", "on": True})["sync"] if x["brand"] == "mosaik")
+    ct_on, ct_bad = ct_int(), [ct_int(brand=None), ct_int(brand="booklet"), ct_int(key="falsch")]
+    ct_row2 = next(x for x in call("GET", "/api/contacts/hub")["sync"] if x["brand"] == "mosaik")
+    call("PUT", "/api/contacts/hub", {"brand": "mosaik", "on": False})
+    check("Kontakt-Abgleich: gemeinsamer Schlüssel, aus bis zum Einschalten (403), dann 200 und «zuletzt abgeholt»; ohne oder mit fremdem Namen 400, falscher Schlüssel 401",
+          ct_off == (403, {"error": "syncOff"}) and ct_row0["key"] is True and ct_row0["on"] is False and ct_row1["on"] is True
+          and ct_on[0] == 200 and bool(ct_row2["fetched"]) and ct_int()[0] == 403
+          and ct_bad == [(400, {"error": "brand"}), (400, {"error": "brand"}), (401, {"error": "unauthorized"})],
+          (ct_off, ct_row0, ct_row1, ct_on, ct_bad, ct_row2))
     os.remove(fam_file)
     check("Familie: /api/family nur angemeldet; ohne, kaputte oder nur eigene family.json leer; ungültige und abgeschaltete Einträge fehlen",
           fam_anon in (302, 401) and fam_none == fam_broken == fam_alone == {"self": "smart", "services": [], "openMode": "same"}
@@ -774,9 +897,9 @@ try:
           and "if(VIEW==='about')abFam();" in html_src and "clShow();loadFamily()}" in html_src)
     check("Schritt-Fussleiste (Entscheid 64, 1.0.130): ‹ Vorheriger | Nächster › | Fertig in Suche/Treffer/Album wählen und Was teilen?/Für wen und wie?, Handy « » 52 px",
           "function stepNav(bd,prev,next){" in html_src and "function stepGo(bl,fn,back){" in html_src
-          and "stepNav(b,null,['Treffer',sqToHits,!state.rule.items.length])" in html_src
-          and "stepNav(b,['Suche',()=>CB.close(CB.level('treffer'))],['Album wählen',sqTarget])" in html_src
-          and "stepNav(b,['Treffer',()=>CB.close(CB.level('ziel'))],null)" in html_src
+          and "const r=ruleNow(),lock=ruleLocked(r);stepNav(b,null,['Treffer',sqToHits,lock||!r.items.length])" in html_src
+          and "stepNav(b,['Suche',()=>QB.close(QB.level('treffer'))],[s.zip?'ZIP erstellen':'Album wählen',sqTarget])" in html_src
+          and "stepNav(b,['Treffer',()=>QB.close(QB.level('ziel'))],null)" in html_src
           and "stepNav(LB.body('how'),['Was teilen?',()=>LB.close(LB.level('how'))],null);nwNav();" in html_src
           and ",!NW.target])}" in html_src and "if(!keep)NW.sel=new Set();" in html_src
           and ".stepRow>.stepPrev,.stepRow>.stepNext{flex:0 0 52px" in html_src and "prefers-reduced-motion:reduce" in html_src)
@@ -786,21 +909,30 @@ try:
           and "()=>{view('alben');abOpen(d.id)}" in html_src and "HMOPEN=l.id;view('links')" in html_src and "if(HMOPEN){const x=HMOPEN;HMOPEN=null;" in html_src
           and 'class="hmStep hmStart" onclick="famNew()"' in html_src and "<b>Jetzt bist du dran</b>" in html_src
           and "<label>Gültig</label>" not in html_src and html_src.count("<label>Gültig bis</label><select id=") == 2
-          and "function abSum(im){" in html_src and "abSum(im);clShow();loadFamily()}" in html_src and "j('/api/about').then(r=>{ABOUT=r;abSum(r.immich)})" in html_src
+          and "function abSum(im){" in html_src and "abSum(im);admSum();clShow();loadFamily()}" in html_src and "j('/api/about').then(r=>{ABOUT=r;abSum(r.immich);clSum();admSum()})" in html_src
           and html_src.index('id="setOpen"') < html_src.index('id="setMail"') < html_src.index('id="setNtfy"') < html_src.index('<div id="acView"')
           and ">Meldungen aufs Handy (ntfy)</h2>" in html_src
           and 'class="cb"><input type="checkbox" id="gl' not in html_src and '<input type="checkbox" class="sw" role="switch" id="glNoidx">' in html_src
           and ".seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;" in html_src
-          and 'onclick="logCsv()" title="Als CSV exportieren">CSV</button>' in html_src and 'placeholder="Suchen: Wann, Wer, Was, Empfänger"' in html_src)
+          and 'onclick="logCsv()" title="Als CSV exportieren">CSV</button>' in html_src and 'placeholder="Suchen: Wann, Wer, Was, Person"' in html_src)
     check("Familie: Box «Was möchtest du heute erstellen?», Panel «Andere Dienste», #neu öffnet «Neues Smart-Album»",
           'id="famBox"' in ui and "Was möchtest du heute erstellen?" in ui and ">Neues Smart-Album</button>" in ui
           and 'id="familyBtn"' in ui and "'Andere Dienste'" in ui and "location.hash==='#neu'" in ui and "/api/family" in ui)
-    um = '<script defer src="https://umami.example.test/script.js" data-website-id="{}"'
-    check("Umami: Verwaltung und Übersicht mit eigener Website-ID, Übersicht per CSP erlaubt, Album-Klick als Ereignis",
-          um.format("id-adm") in ui and "{{UMAMI}}" not in ui and um.format("id-lnk") + ' data-tag="smart-album" data-before-send="saUmami"' in body and "window.saUmami" in body
+    um = ('<script defer src="https://umami.example.test/hp.js" data-website-id="{}" data-tag="smart-album" data-before-send="hpSend"'
+          ' data-exclude-search="true" data-exclude-hash="true"></script>')
+    with open(os.path.join(os.path.dirname(os.path.abspath(APP)), "hp-umami.js"), encoding="utf-8") as _f:
+        hp_js = _f.read()
+    hp_in = hp_js.replace("</", "<\\/")  # inline ohne «</script>» aus dem Kommentar des Bausteins
+    hp_sha = base64.b64encode(hashlib.sha256(hp_in.encode()).digest()).decode()
+    check("Umami (1.0.174): Verwaltung /app/ mit hp-umami.js, Übersicht /link/ mit Baustein inline (Hash in der CSP), keine Album-Ereignisse",
+          '<script src="/hp-umami.js" data-brand="smart-album" data-path="/app/"></script>' + um.format("id-adm") in ui and "{{UMAMI}}" not in ui
+          and f'<script data-brand="smart-album" data-path="/link/">{hp_in}</script>' + um.format("id-lnk") in body
+          and "saUmami" not in body and "script.js" not in body and "script.js" not in ui and "umami.track(" not in ui
+          and f"'sha256-{hp_sha}'" in hd["Content-Security-Policy"]
           and "script-src https://umami.example.test 'sha256-" in hd["Content-Security-Policy"]
           and hd["Content-Security-Policy"].endswith("; connect-src 'self' https://umami.example.test")
-          and 'data-umami-event="Album" data-umami-event-album="Ferien 2020"' in body, hd["Content-Security-Policy"])
+          and "data-umami-event" not in body.replace(hp_in, "") and "hp.track('Like')" in body  # Kommentar im Baustein nennt es
+          and web("GET", "/hp-umami.js", cookie=COOKIE)[1] == hp_js, hd["Content-Security-Policy"])
     ab = call("GET", "/api/about")
     check("About: Version aus der ersten Überschrift des Changelogs, unten links angezeigt",
           re.fullmatch(r"\d+\.\d+\.\d+", ab["version"]) and ab["changelog"][0]["version"] == ab["version"]
@@ -827,10 +959,11 @@ try:
           and "FAM_OPEN={tab:'noopener',window:'noopener,popup,width=1280,height=860'}" in ui
           and "e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey" in ui)
     check("About: Immich-Version aus /server/version (1.0.104)", ab["immich"] == {"ok": True, "version": "2.3.1"}, ab.get("immich"))
-    check("About: Box «Changelog» mit «>» öffnet rechts das Panel mit Release-Auswahl und Typ-Chips (1.0.104)",
-          'id="abLogBox"' in ui and 'onclick="clOpen()"' in ui and "Blades('about')" in ui and 'id="clRel"' in ui
-          and "CLT=['NEW','CHG','FIX','LNG']" in ui and 'id="abLog"' not in ui)
-    _ab = ui[ui.index('<div id="about"'):ui.index('id="abLogBox"')]
+    check("Changelog in der Administration (1.0.181): eigene Zeile mit «>», Blade «Changelog» mit Release-Auswahl und Typ-Chips, «Über» ohne Changelog, «Was ist neu?» öffnet dasselbe Blade",
+          "<div class=\"admRow\" data-v=\"changelog\" onclick=\"admGo('changelog')\">" in ui and 'id="tCl"' in ui and '<div id="clView"' in ui
+          and 'id="clRel"' in ui and "CLT=['NEW','CHG','FIX','LNG']" in ui and 'id="abLog"' not in ui and 'id="abLogBox"' not in ui
+          and "onclick=\"view('changelog',1);return false\">Was ist neu?</a>" in ui and "function clSum(){" in ui)
+    _ab = ui[ui.index('<div id="about"'):ui.index('<div id="clView"')]
     check("Über einheitlich (Roger 25.11.2026): Box ohne Statuspunkt, Blade ohne Untertitel, Reihenfolge Version, Immich, Dienste, Herkunft, Lizenzen, Changelog",
           'id="sumAb"><span translate="no">' in ui and "· Immich '+(im.ok&&im.version||'–');$('sumAb').replaceChildren(t)" in ui and 'class="aboutName"' not in ui
           and "<th>Erstellt</th>" in _ab and [_ab.index(h) for h in ('>Version</h3>', '>Immich</h3>', '>Dienste</h3>', '>Herkunft</h3>', '>Lizenzen</h3>')]
@@ -849,8 +982,7 @@ try:
           and "color:var(--acc);text-decoration:none}" not in ui)
     check("About: Aufbau wie Mosaik/Face-Timelapse mit Abschnitten Version, Immich, Herkunft, Lizenzen (1.0.105)",
           all(s in ui for s in ('<h3 class="abSec abFirst">Version</h3>', '<h3 class="abSec">Immich</h3>',
-                                '<h3 class="abSec">Herkunft</h3>', '<h3 class="abSec">Lizenzen</h3>', 'id="abImRetry"',
-                                'class="clBox" id="abLogBox"')) and 'id="abDate"' in ui)
+                                '<h3 class="abSec">Herkunft</h3>', '<h3 class="abSec">Lizenzen</h3>', 'id="abImRetry"')) and 'id="abDate"' in ui)
     check("Album-Panel: Link «Album in Immich öffnen» zuoberst in Freigaben und Smart-Alben (1.0.105)",
           "abLink('Immich Album'" in ui and '<dt>Immich Album</dt><dd class="kvLink">' in ui
           and '<dt>Automatisch abgleichen</dt><dd><input type="checkbox" class="sw" role="switch" disabled' in ui
@@ -877,7 +1009,10 @@ try:
     check("Umlaut-Code wird weitergeleitet", st == 302 and hd["Location"].endswith("/s/t%C3%B6ken12-gross"), (st, hd["Location"]))
     # Teilen: Immich-Album direkt einer Person (Code) zuordnen, ohne Export
     fest = call("POST", "/api/albums", {"albumName": "Fest Zürich 2026"}, base=M)["id"]
+    n0 = mock()["listCalls"]
     sh = call("GET", "/api/share")
+    n1 = mock()["listCalls"]
+    check("Teilen: Alben (eigene, geteilte) und Links je einmal aus Immich", (n1["albums"] - n0["albums"], n1["links"] - n0["links"]) == (2, 1), (n0, n1))
     p1 = next(p for p in sh["people"] if p["code"] == "tok1aaaa")
     check("Teilen: Personen und Immich-Alben zur Auswahl", p1["label"] and any(a["id"] == fest for a in sh["albums"])
           and any(a["title"] == "Ferien 2020" and not a["id"] for a in p1["albums"])
@@ -1247,7 +1382,9 @@ try:
             b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
         def do_GET(self):
             sch = None if TRG["old"] else {"minutes": 15, "mode": "albums", "next": "2026-11-17T18:00:00+01:00", "saved": True}
-            self._j(200, {"running": False, "phase": "idle", "trigger": "zeitplan", "result": "ok", "log": ["a"], **({"schedule": sch} if sch else {})})
+            v2 = {} if TRG["old"] else {"api": 2, "stats": {"created": 1, "updated": 2, "assets": 30}, "error": {"kind": "http", "n": 502},
+                                        "events": [{"t": "2026-11-29T03:00:00", "c": "run_start", "l": "info", "v": {"mode": "albums", "trigger": "zeitplan"}}]}
+            self._j(200, {"running": False, "phase": "idle", "trigger": "zeitplan", "result": "ok", "log": ["a"], **v2, **({"schedule": sch} if sch else {})})
         def do_POST(self):
             if TRG["old"] or self.path != "/schedule": return self._j(404, {"error": "nicht gefunden"})
             TRG["got"] = (self.headers.get("X-API-Key"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -1261,15 +1398,168 @@ try:
         return json.loads(out.split("R=")[-1])
     ts1 = trg("t(app.trigger_status)")
     ts2 = trg("t(app.trigger_schedule,60,'full')"); got = TRG["got"]
-    ts3 = trg("[t(app.trigger_schedule,-5,'albums'),t(app.trigger_schedule,True,'albums'),t(app.trigger_schedule,30,'scan')]")
+    ts3 = trg("[t(app.trigger_schedule,-5,'albums'),t(app.trigger_schedule,True,'albums'),t(app.trigger_schedule,30,'scan'),"
+              "t(app.trigger_schedule,60,'albums','03:00'),t(app.trigger_schedule,1440,'albums','25:00')]")
+    ts5 = trg("t(app.trigger_schedule,1440,'full','02:30')"); got5 = TRG["got"]
     TRG["old"] = True
     ts4 = trg("[t(app.trigger_status),t(app.trigger_schedule,30,'albums')]")
     _ts.shutdown()
     check("Album Creator: Status reicht Zeitplan und Auslöser durch", ts1["schedule"]["minutes"] == 15 and ts1["trigger"] == "zeitplan", ts1)
     check("Album Creator: Zeitplan setzen schickt Minuten und Modus mit Schlüssel", got == ("trg-key", {"minutes": 60, "mode": "full"}) and ts2["minutes"] == 60, (ts2, got))
-    check("Album Creator: ungültiger Zeitplan abgelehnt", all(str(x).startswith("ERR ") for x in ts3), ts3)
-    # Schalter (1.0.140): ohne FAMILY_ID, SHARES_API_KEY, STATS_BRANDS, CONNECT_KEY, EVENTS_ADMIN_URL, TRIGGER_* ist alles aus
-    _e0 = {k: v for k, v in env.items() if k not in ("FAMILY_ID", "SHARES_API_KEY", "STATS_BRANDS", "CONNECT_KEY", "EVENTS_ADMIN_URL",
+    check("Album Creator: ungültiger Zeitplan abgelehnt (auch Uhrzeit ausser «einmal am Tag» oder kaputt)", all(str(x).startswith("ERR ") for x in ts3), ts3)
+    check("Album Creator: einmal am Tag mit Uhrzeit schickt at mit (1.0.153)", got5 == ("trg-key", {"minutes": 1440, "mode": "full", "at": "02:30"}), (ts5, got5))
+    check("Album Creator: Status reicht Protokoll-Codes, Kennzahlen und Fehlergrund (runError) durch, api 2 (1.0.153)",
+          ts1["api"] == 2 and ts1["stats"]["assets"] == 30 and ts1["events"][0]["c"] == "run_start" and ts1["runError"] == {"kind": "http", "n": 502}
+          and "error" not in ts1, ts1)
+    # Personen-Gruppen (1.0.158): Formel aus Personen, Verwaltung angemeldet, Lesen für andere Marken mit SMART_HUB_API_KEY
+    def internal(key=None):
+        h = {"Authorization": f"Bearer {key}"} if key is not None else {}
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/internal/person-groups", headers=h)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read()), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, None, dict(e.headers)
+    for _pid, _pn in (("p-ben", "Ben"), ("p-cara", "Cara")):  # oben gelöscht, hier kurz zurück
+        call("POST", "/api/debug/people", {"id": _pid, "name": _pn}, base=M)
+    check("Personen-Gruppen: leer am Anfang", call("GET", "/api/person-groups") == {"groups": [], "names_ok": True})
+    check("Personen-Gruppe: ohne Namen abgelehnt", "Name fehlt" in call_err("POST", "/api/person-groups", {"label": "  "}))
+    check("Personen-Gruppe: «ohne» und andere Bausteine abgelehnt",
+          "ohne" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [{"person": "p-anna"}], "without": [{"person": "p-ben"}]}})
+          and "nur Personen" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [{"tag": "t1"}]}})
+          and "UND oder ODER" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "xor", "items": []}}))
+    pg1 = call("POST", "/api/person-groups", {"label": "Kinder"})["id"]
+    pg2 = call("POST", "/api/person-groups", {"label": "  Anna   mit Ben oder Cara ",
+                                              "rule": {"op": "or", "items": [{"op": "and", "items": [{"person": "p-anna"}, {"person": "p-ben"}]},
+                                                                             {"op": "and", "items": [{"person": "p-anna"}, {"person": "p-cara"}]}]}})["id"]
+    call("PUT", f"/api/person-groups/{pg1}", {"rule": {"op": "and", "items": [{"person": "p-ben"}, {"person": "p-gone"}]}})
+    call("PUT", f"/api/person-groups/{pg1}", {"label": "Ben und Weg"})
+    adm = call("GET", "/api/person-groups")
+    g_by = {g["id"]: g for g in adm["groups"]}
+    check("Personen-Gruppen: Verwaltung sortiert nach Name, Name bereinigt, Formel zurück",
+          [g["label"] for g in adm["groups"]] == ["Anna mit Ben oder Cara", "Ben und Weg"] and g_by[pg2]["rule"]["items"][1]["items"][1] == {"person": "p-cara"}, adm)
+    check("Personen-Gruppe: gelöschte Person in UND = Hinweis an der Gruppe (warn group), Name leer; ODER-Gruppe ohne Hinweis",
+          g_by[pg1]["lost"] is True and g_by[pg1]["names"] == ["Ben", ""] and g_by[pg1]["gone"] == ["p-gone"]
+          and g_by[pg1]["warn"] == {"kind": "group", "n": 1} and g_by[pg2]["lost"] is False and g_by[pg2]["warn"] is None, adm)
+    check("Personen-Gruppe: unbekannte ID 404, Löschen", "404" in call_err("PUT", "/api/person-groups/pg_nix", {"label": "a"})
+          and "404" in call_err("DELETE", "/api/person-groups/pg_nix"))
+    st0 = internal()
+    st1 = internal("falsch")
+    st, body, hd = internal("shares-test-key")
+    gi = {g["id"]: g for g in (body or {}).get("groups", [])}
+    check("Schnittstelle Personen-Gruppen: ohne Schlüssel 401, falscher Schlüssel 401, ohne Anmeldung", st0[0] == 401 and st1[0] == 401 and st == 200, (st0[0], st1[0], st))
+    check("Schnittstelle Personen-Gruppen: Format {version, names_ok, groups:[id, label, match, person_ids, names, expression]}, no-store",
+          body["version"] == 1 and body["names_ok"] is True and [g["label"] for g in body["groups"]] == ["Anna mit Ben oder Cara", "Ben und Weg"]
+          and set(gi[pg1]) == {"id", "label", "match", "person_ids", "names", "expression"} and hd.get("Cache-Control") == "no-store", body)
+    check("Schnittstelle: flache Gruppe match all, gelöschte Person mit Namen \"\"",
+          gi[pg1]["match"] == "all" and gi[pg1]["person_ids"] == ["p-ben", "p-gone"] and gi[pg1]["names"] == ["Ben", ""]
+          and gi[pg1]["expression"] == {"all": [{"person": "p-ben"}, {"person": "p-gone"}]}, gi.get(pg1))
+    check("Schnittstelle: verschachtelte Formel match null, expression, Personen ohne Doppelte",
+          gi[pg2]["match"] is None and gi[pg2]["person_ids"] == ["p-anna", "p-ben", "p-cara"] and gi[pg2]["names"] == ["Anna", "Ben", "Cara"]
+          and gi[pg2]["expression"] == {"any": [{"all": [{"person": "p-anna"}, {"person": "p-ben"}]}, {"all": [{"person": "p-anna"}, {"person": "p-cara"}]}]}, gi.get(pg2))
+    _pgf = json.load(open(os.path.join(data, "person_groups.json"), encoding="utf-8"))
+    check("Personen-Gruppen: gespeichert in DATA_DIR/person_groups.json, kein .tmp übrig",
+          len(_pgf["groups"]) == 2 and not os.path.exists(os.path.join(data, "person_groups.json.tmp")), _pgf)
+    # Entscheid 137 und Normalform (Marken Entwicklungen): Klammern mit einem Teil aufgelöst, Tiefe 4 und leere Klammer abgelehnt
+    _a, _b, _x = {"person": "p-anna"}, {"person": "p-ben"}, {"person": "p-gone"}
+    pg3 = call("POST", "/api/person-groups", {"label": "Teil weg", "rule": {"op": "or", "items": [{"op": "and", "items": [_a, _x]}, _b]}})["id"]
+    pg4 = call("POST", "/api/person-groups", {"label": "Oder weg", "rule": {"op": "or", "items": [_b, _x]}})["id"]
+    pg5 = call("POST", "/api/person-groups", {"label": "Einzelklammer", "rule": {"op": "or", "items": [{"op": "and", "items": [_a]}, _b]}})["id"]
+    pg6 = call("POST", "/api/person-groups", {"label": "Nur Klammer", "rule": {"op": "or", "items": [{"op": "and", "items": [_a, _b]}]}})["id"]
+    pg7 = call("POST", "/api/person-groups", {"label": "Entwurf"})["id"]
+    g_by = {g["id"]: g for g in call("GET", "/api/person-groups")["groups"]}
+    check("Personen-Gruppe: tote UND-Klammer = Hinweis «Klammer» (warn brackets 1), ODER mit gelöschter Person ohne Hinweis",
+          g_by[pg3]["warn"] == {"kind": "brackets", "n": 1} and g_by[pg4]["warn"] is None and g_by[pg4]["gone"] == ["p-gone"], g_by)
+    st, body, hd = internal("shares-test-key")
+    gi = {g["id"]: g for g in body["groups"]}
+    check("Schnittstelle: Klammer mit einem Teil aufgelöst (flach any), einzige Klammer wird die Formel (flach all)",
+          gi[pg5]["match"] == "any" and gi[pg5]["expression"] == {"any": [_a, _b]}
+          and gi[pg6]["match"] == "all" and gi[pg6]["expression"] == {"all": [_a, _b]}, (gi.get(pg5), gi.get(pg6)))
+    check("Schnittstelle: Entwurf ohne Person fehlt, kein gone/warn/lost nach aussen",
+          pg7 not in gi and pg7 in g_by and not any(k in g for g in gi.values() for k in ("gone", "warn", "lost")), body)
+    check("Personen-Gruppe: Tiefe 4 und leere Klammer abgelehnt",
+          "Höchstens" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [{"op": "or", "items": [{"op": "or", "items": [{"op": "or", "items": [_a]}]}]}]}})
+          and "mindestens eine Person" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [_a, {"op": "and", "items": []}]}}))
+    check("Personen-Gruppe: Person-ID über 64 Zeichen oder mit Sonderzeichen abgelehnt",
+          "64 Zeichen" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [{"person": "a" * 65}]}})
+          and "ungültige ID" in call_err("POST", "/api/person-groups", {"label": "X", "rule": {"op": "or", "items": [{"person": "a/b"}]}}))
+    # 1.0.159: Gruppe als Baustein in Smart-Alben, Smart-Tags und Album Creator
+    _pvc = lambda r: call("POST", "/api/preview", {"rule": r})["count"]
+    check("Baustein Gruppe: Vorschau wie die Formel der Gruppe (Anna und Ben)",
+          _pvc({"op": "and", "items": [{"pgroup": pg6}]}) == _pvc({"op": "and", "items": [_a, _b]}))
+    check("Baustein Gruppe im «ohne» wie die Formel",
+          _pvc({"op": "and", "items": [_a], "without": [{"pgroup": pg6}]}) == _pvc({"op": "and", "items": [_a], "without": [_b]}))
+    check("Baustein Gruppe: gelöschte Gruppe = «Gruppe fehlt», Entwurf = «Gruppe ohne Person», falsche ID abgelehnt",
+          "Gruppe fehlt" in call_err("POST", "/api/preview", {"rule": {"op": "and", "items": [{"pgroup": "pg_nope"}]}})
+          and "Gruppe ohne Person" in call_err("POST", "/api/preview", {"rule": {"op": "and", "items": [{"pgroup": pg7}]}})
+          and "ungültig" in call_err("POST", "/api/preview", {"rule": {"op": "and", "items": [{"pgroup": "pg_a/b"}]}}))
+    _gd = call("POST", "/api/defs", {"name": "Gruppe", "type": "person", "rule": {"op": "and", "items": [{"pgroup": pg6}]}})["id"]
+    check("Baustein Gruppe: Smart-Album Typ Person mit Gruppe gespeichert, Zähler «uses» für die Rückfrage",
+          {g["id"]: g for g in call("GET", "/api/person-groups")["groups"]}[pg6]["uses"] == 1)
+    call("DELETE", f"/api/defs/{_gd}?album=1")
+    check("Baustein Gruppe: Typ Ort mit Gruppe abgelehnt",
+          "passen" in call_err("POST", "/api/defs", {"name": "X", "type": "place", "rule": {"op": "and", "items": [{"pgroup": pg6}]}}))
+    _ix159 = open(os.path.join(HERE, "..", "app", "index.html"), encoding="utf-8").read()
+    check("Selektions-Editor: «+ Klammer» statt «+ Gruppe», Gruppen-Chip ohne Logik, Formel als Tooltip (GD 137 Nachtrag 3)",
+          ">+ Klammer</button>" in _ix159 and ">+ Gruppe</button>" not in _ix159
+          and "(alle zusammen)" not in _ix159 and "function pgPlain" in _ix159)
+    check("Formel-Editor «Zeilen»: ein Teil pro Zeile, ziehen, einklammern, auflösen mit Vorschau, alle hier/nur hier, Aufräumen (1.0.162)",
+          all(x in _ix159 for x in ("function feRows", "function feLeaf", "function feMenu", "function brTidy", "data-drag", "Einklammern mit …", "Klammer auflösen ergibt:",
+              "<b>alle hier</b>", "<b>nur hier</b>", "Noch leer. Mit «+» beginnen.", "+ Hinzufügen", "+ Ohne"))
+          and not any(x in _ix159 for x in ("function brBox", "Klammer darin", "Häkchen kommen in", "function pgRg", "function rgHtml", "Häkchen gelten für Klammer")))
+    check("Formel-Editor: Klammer mit nur «ohne» sperrt Speichern und Treffer, nichts wird gelöscht (1.0.162)",
+          "const RULE_LOCK='Eine Klammer enthält nur «ohne»'" in _ix159 and "function ruleLocked(" in _ix159 and "Noch kein Teil, nur «ohne»" in _ix159)
+    check("Formel-Editor: Auswahl mit eigenen Arten statt «Merkmal», Favorit Nein = «ohne Favoriten», EN-Texte (1.0.162)",
+          all(f'id="pk{x}"' in _ix159 for x in ("Person", "Pgroup", "Place", "Period", "Folder", "Source", "Tag", "Album", "Camera", "Rating", "Kind", "Favorite"))
+          and "Merkmal" + '"' not in _ix159 and "function pkFav(yes)" in _ix159
+          and '"+ Hinzufügen": "+ Add"' in open(os.path.join(HERE, "..", "app", "texts.en.js"), encoding="utf-8").read())
+    for _g in (pg3, pg4, pg5, pg6, pg7):
+        call("DELETE", f"/api/person-groups/{_g}")
+    pc = call("GET", "/api/people/counts")
+    check("Personen-Gruppen: Anzahl Fotos pro Person für die Auswahl", pc.get("p-anna") == 1200, pc)
+    call("DELETE", f"/api/person-groups/{pg1}")
+    check("Personen-Gruppe gelöscht", [g["id"] for g in call("GET", "/api/person-groups")["groups"]] == [pg2])
+    for _pid in ("p-ben", "p-cara"):  # wie vor dem Block
+        call("DELETE", f"/api/debug/people/{_pid}", base=M)
+    # Immich nicht erreichbar: trotzdem 200 mit IDs, Namen leer, names_ok false; ohne SMART_HUB_API_KEY 404
+    _e4 = dict(env, IMMICH_URL=f"http://127.0.0.1:{free_port()}", DATA_DIR=data)
+    _o4 = subprocess.run([sys.executable, "-I", "-c", "import sys,json;sys.path.insert(0," + repr(os.path.dirname(APP)) + ");import app" + chr(10) +
+                          "print('R='+json.dumps(app.pgroups_internal()))"], env=_e4, capture_output=True, text=True, timeout=60).stdout
+    off = json.loads(_o4.split("R=")[-1])
+    check("Schnittstelle: Immich weg = names_ok false, IDs da, Namen leer",
+          off["names_ok"] is False and off["groups"][0]["person_ids"] == ["p-anna", "p-ben", "p-cara"] and off["groups"][0]["names"] == ["", "", ""], off)
+    _e5 = {k: v for k, v in env.items() if k not in ("SMART_HUB_API_KEY", _OLDKEY)}
+    _p5 = free_port()
+    _e5.update(PORT=str(_p5), LINK_PORT=str(free_port()), GALLERY_PORT=str(free_port()), DATA_DIR=tempfile.mkdtemp())
+    os.makedirs(os.path.join(_e5["DATA_DIR"], "family-state"), exist_ok=True)
+    _e5["FAMILY_STATE_DIR"] = os.path.join(_e5["DATA_DIR"], "family-state")
+    _pp5 = subprocess.Popen([sys.executable, "-I", "-u", APP], env=_e5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        st5 = None
+        for _ in range(120):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{_p5}/api/internal/person-groups", timeout=2)
+                st5 = 200; break
+            except urllib.error.HTTPError as e:
+                st5 = e.code; break
+            except Exception:
+                time.sleep(0.25)
+    finally:
+        _pp5.terminate(); _pp5.wait()
+    check("Schnittstelle: ohne SMART_HUB_API_KEY im Container 404", st5 == 404, st5)
+    # Entscheid 161 Phase 3 (1.0.172): nur noch SMART_HUB_API_KEY; der alte Name allein ergibt keinen Schlüssel mehr
+    _kenv = {k: v for k, v in env.items() if k not in ("SMART_HUB_API_KEY", _OLDKEY)}
+    _kres = {}
+    for _kn, _kx in (("neu", {"SMART_HUB_API_KEY": "k-neu"}), ("alt", {_OLDKEY: "k-alt"}),
+                     ("beide", {"SMART_HUB_API_KEY": "k-neu", _OLDKEY: "k-alt"})):
+        _ko = subprocess.run([sys.executable, "-I", "-c", "import sys,json;sys.path.insert(0," + repr(os.path.dirname(APP)) + ");import app" + chr(10) +
+                              "print('R='+json.dumps([app.SMART_HUB_API_KEY, app.SHARES_ON]))"],
+                             env=dict(_kenv, DATA_DIR=tempfile.mkdtemp(), **_kx), capture_output=True, text=True, timeout=60).stdout
+        _kres[_kn] = json.loads(_ko.split("R=")[-1])
+    check("Schlüssel 1.0.172: nur SMART_HUB_API_KEY zählt, der alte Name allein ergibt keinen Schlüssel (Schnittstellen aus)",
+          _kres == {"neu": ["k-neu", True], "alt": ["", False], "beide": ["k-neu", True]}, _kres)
+    # Schalter (1.0.140): ohne FAMILY_ID, SMART_HUB_API_KEY, STATS_BRANDS, CONNECT_KEY, EVENTS_ADMIN_URL, TRIGGER_* ist alles aus
+    _e0 = {k: v for k, v in env.items() if k not in ("FAMILY_ID", "SMART_HUB_API_KEY", _OLDKEY, "STATS_BRANDS", "CONNECT_KEY", "EVENTS_ADMIN_URL",
                                                      "TRIGGER_URL", "TRIGGER_API_KEY")}
     _e0["DATA_DIR"] = tempfile.mkdtemp()
     with open(os.path.join(_e0["DATA_DIR"], "family.json"), "w", encoding="utf-8") as _f0:  # family.json liegt da: ohne FAMILY_ID trotzdem keine Dienste
@@ -1289,7 +1579,7 @@ try:
                           "print('R='+json.dumps([[s['id'],d] for s,d in app.fetch_brands()]+[app.features()['stats']]))"],
                          env=_e3, capture_output=True, text=True, timeout=30).stdout
     sw_fam = json.loads(_o3.split("R=")[-1])
-    check("Marken-Chips: mit FAMILY_ID genau die Mitglieder aus family.json, ohne SHARES_API_KEY ausgegraut (nichts geholt); ohne FAMILY_ID keine",
+    check("Marken-Chips: mit FAMILY_ID genau die Mitglieder aus family.json, ohne SMART_HUB_API_KEY ausgegraut (nichts geholt); ohne FAMILY_ID keine",
           sw_fam[:-1] == [["mosaik", None]] and "mosaik" in sw_fam[-1] and sw_off[2] == [], sw_fam)
     _e1 = dict(env, STATS_BRANDS="mosaik, Reels,unbekannt,smart", SOURCES_ENABLED="off", TAGS_ENABLED="off")
     _o1 = subprocess.run([sys.executable, "-I", "-c", "import sys,json;sys.path.insert(0," + repr(os.path.dirname(APP)) + ");import app" + chr(10) +
@@ -1300,7 +1590,7 @@ try:
     _e2 = {k: v for k, v in env.items() if k != "STATS_BRANDS"}
     _o2 = subprocess.run([sys.executable, "-I", "-c", "import sys,json;sys.path.insert(0," + repr(os.path.dirname(APP)) + ");import app" + chr(10) +
                           "print('R='+json.dumps(app.features()['stats']))"], env=_e2, capture_output=True, text=True, timeout=30).stdout
-    check("Schalter: STATS_BRANDS nicht gesetzt = alle bekannten Marken", json.loads(_o2.split("R=")[-1]) == ["mosaik", "collage", "timelapse", "reels", "puzzle"], _o2[-200:])
+    check("Schalter: STATS_BRANDS nicht gesetzt = alle bekannten Marken", json.loads(_o2.split("R=")[-1]) == ["mosaik", "collage", "timelapse", "reels", "puzzle", "booklet", "duplicates", "fold-image"], _o2[-200:])
     zh = trg("[app.day_end_utc('2026-07-01'),app.day_end_utc('2026-12-01'),app.exp_day('2026-03-28T23:30:00.000Z'),app.exp_day('2026-12-01T22:59:59.000Z')]")
     check("Ablauf in Zürcher Zeit (Entscheid 84): Ende 23:59:59 Sommer/Winter, Anzeige nach Zürcher Datum",
           zh == ["2026-07-01T21:59:59.000Z", "2026-12-01T22:59:59.000Z", "2026-03-29", "2026-12-01"]
@@ -1321,8 +1611,8 @@ try:
           and "const saGroups=()=>" in _src)
     check("Neues Smart-Album: Typwahl, Baustein-Editor, Ort aus /api/suggest, Formel als Klartext (1.0.102)",
           'id="fType"' in _src and 'id="feForm"' in _src and 'id="ruleEd"' in _src and "function ruleText(n,top=true)" in _src
-          and "body:JSON.stringify({rule:state.rule,cursor:more?C.next:null})" in _src and "/api/suggest?" in _src
-          and "type:state.type,rule:state.rule" in _src and "<td>${ruleText(treeOf(d))}</td>" in _src
+          and "body:JSON.stringify({rule:ruleNow(),cursor:more?C.next:null})" in _src and "/api/suggest?" in _src
+          and "type:state.type,rule:ruleNorm(brTidy(state.rule))" in _src and "<td>${ruleText(treeOf(d))}</td>" in _src
           and "setLogic" not in _src)
     check("Personen als Liste: Tabelle, Status-Chips, Auswahl, Aktionen teilen/deaktivieren/löschen, Zuletzt aktiv (1.0.101, 1.0.109)",
           '<table class="ltab rct">' in _src and 'id="rcAll"' in _src and 'id="rcBar"' in _src and 'id="rcF"' in _src
@@ -1331,6 +1621,13 @@ try:
           and 'class="grid np rc"' not in _src and '"retired": retired' in _py)
     check("Album Creator: Zeitplan im Panel und «Fertig» unten (1.0.81)",
           'id="acSchForm"' in _src and "'/api/trigger/schedule'" in _src and "const full=true;" in _src and '"/api/trigger/schedule"' in _py)
+    check("Album Creator Fassung 2 (Entscheid 122, 1.0.153): zwei Boxen, Panels «ausführen» und «Neues Album aus einer Suche», Split-Knopf, Protokoll, Suche bearbeiten",
+          'id="acSqBox"' in _src and 'id="acSqMB"' in _src and 'id="acRunMB"' in _src and "Alben aus einer Suche oder aus den Ordnern der Bibliothek." in _src
+          and "CB.open('acrun','Album Creator ausführen'" in _src and "CB.open('suche','Neues Album aus einer Suche'" in _src
+          and 'class="acSplit"' in _src and "acRun('full')" in _src and 'details class="acLogD"' in _src and "function acEv(e)" in _src
+          and "function sqEdit(id)" in _src and "mode:zip?'zip':ed?'old':'new'" in _src and "/api/search-album/recent" in _src
+          and "q.exclude=s.ex" in _src and "r.exIn" in _src and 'id="acAt" type="time"' in _src and "toLocaleString(LOC)" in _src
+          and 'out["exIn"]' in _py and "def search_album_recent" in _py)
     check("Alben: Liste mit > und Detail-Panel pro Album, Knöpfe neben Fertig (1.0.84)",
           'tbody id="list"' in _src and "const full=true;" in _src and "AB=Blades('alben')" in _src
           and "onclick=\"abOpen('${d.id}')\"" in _src and "acts:abActs(d)" in _src and "renderDefs();abSync();" in _src
@@ -1368,7 +1665,7 @@ try:
     js = call("GET", "/api/jobs")
     jk = {x["key"]: x for x in js["jobs"]}
     check("Jobs: Abgleich, Galerie, Vorschaubilder, Freischalten; ohne Trigger kein Album Creator",
-          list(jk) == ["sync", "gallery", "previews", "activate", "smarttags"] and jk["sync"]["every"] == 999 and jk["activate"]["kind"] == "fest"
+          list(jk) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "upclean", "collect", "protocol"] and jk["sync"]["every"] == 999 and jk["activate"]["kind"] == "fest"
           and js["ntfy"] == {"url": "", "token": False, "fromEnv": False, "last": None}, js)
     check("Jobs: ungültiger Takt und fester Job abgelehnt",
           "Minuten" in call_err("POST", "/api/jobs/sync/every", {"minutes": -1}) and "Minuten" in call_err("POST", "/api/jobs/sync/every", {"minutes": "60"})
@@ -1386,8 +1683,61 @@ try:
         time.sleep(0.5)
     check("Jobs: «Jetzt starten» schreibt einen Lauf ins Protokoll",
           len(rr) > n0 and rr[0]["trigger"] == "von Hand" and "Vorschaubilder" in rr[0]["summary"]
-          and os.path.isfile(os.path.join(data, "job-runs.jsonl")), rr[:1])
+          and os.path.isfile(os.path.join(data, "job-runs", time.strftime("%Y-%m-%d") + ".jsonl")), rr[:1])
     check("Jobs: Album Creator ohne Einrichtung nicht startbar", call_err("POST", "/api/jobs/creator/run", {}) != "")
+    # Jobs-Hub (1.0.164): interner Vertrag api 1, Bearer SMART_HUB_API_KEY, ohne Anmeldung
+    def ijobs(path, key="shares-test-key", method="GET", body=None):
+        h = {"Authorization": f"Bearer {key}"} if key is not None else {}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers=h, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    _t0 = time.time(); st, ij = ijobs("/api/internal/jobs"); _dt = time.time() - _t0
+    ik = {x["key"]: x for x in (ij or {}).get("jobs", [])}
+    check("Jobs-Hub: ohne oder falscher Schlüssel 401, Kopf api 1 / smart / app / Version, ohne ntfy und queue, unter 200 ms",
+          ijobs("/api/internal/jobs", None)[0] == 401 and ijobs("/api/internal/jobs", "falsch")[0] == 401 and st == 200
+          and ij["api"] == 1 and ij["brand"] == "smart" and ij["instance"] == "app" and re.fullmatch(r"\d+\.\d+\.\d+", ij["version"])
+          and "ntfy" not in ij and "queue" not in ij and _dt < 0.2, (st, ij, _dt))
+    check("Jobs-Hub: Job-Felder nach Vertrag, englische Codes, actions nach Art",
+          list(ik) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "upclean", "collect", "protocol"]
+          and all({"key", "name", "desc", "kind", "every", "status", "running", "started", "next", "last", "errors", "actions"} <= set(x)
+                  <= {"key", "name", "desc", "kind", "every", "status", "running", "started", "next", "last", "errors", "actions",
+                      "paused", "paused_since", "paused_by", "at", "max_secs", "min_every", "max_every"} for x in ik.values())
+          and all(x["status"] in ("ok", "running", "error", "late", "behind", "off") for x in ik.values())
+          and set(ik["previews"]["last"]) == {"start", "end", "secs", "ok", "trigger", "summary", "errors"}
+          and ik["sync"]["actions"] == ["run", "every", "at", "pause"] and ik["activate"]["actions"] == []
+          and ik["report"]["actions"] == ["run", "at", "pause"] and ik["report"]["at"] == "07:00" and ik["sync"]["paused"] is False, ik)
+    st, ir = ijobs("/api/internal/jobs/runs?job=previews&n=1")
+    check("Jobs-Hub: Laufverlauf mit details, n begrenzt, falsches n 400, nur GET",
+          st == 200 and len(ir["runs"]) == 1 and "details" in ir["runs"][0] and ir["runs"][0]["job"] == "previews"
+          and ijobs("/api/internal/jobs/runs?n=0")[0] == 400 and ijobs("/api/internal/jobs/runs?n=x")[0] == 400
+          and ijobs("/api/internal/jobs/days")[0] == 200 and ijobs("/api/internal/jobs/runs?day=2026-13-01")[0] == 400
+          and ijobs("/api/internal/jobs", method="POST", body={})[0] == 405, ir)
+    st, ie = ijobs("/api/internal/jobs/gallery/every", method="POST", body={"minutes": 60})
+    check("Jobs-Hub: Takt ändern 200 mit neuem Zustand, fester Job und falsche Minuten 400, unbekannter Job 404",
+          st == 200 and ie["key"] == "gallery" and ie["every"] == 60 and ie["actions"] == ["run", "every", "at", "pause"]
+          and ijobs("/api/internal/jobs/activate/every", method="POST", body={"minutes": 5})[0] == 400
+          and ijobs("/api/internal/jobs/sync/every", method="POST", body={"minutes": "5"})[0] == 400
+          and ijobs("/api/internal/jobs/nix/every", method="POST", body={"minutes": 5})[0] == 404
+          and ijobs("/api/internal/jobs/gallery/every", "falsch", "POST", {"minutes": 5})[0] == 401, (st, ie))
+    ijobs("/api/internal/jobs/gallery/every", method="POST", body={"minutes": 999})
+    n0 = len(call("GET", "/api/jobs/runs?job=previews")["runs"])
+    st, _ = ijobs("/api/internal/jobs/previews/run", method="POST", body={})
+    for _ in range(60):
+        rr = call("GET", "/api/jobs/runs?job=previews")["runs"]
+        if len(rr) > n0: break
+        time.sleep(0.5)
+    _who = [e for e in call("GET", "/api/protocol")["entries"] if e.get("who") == "Smart Albums"]
+    _ar, _gr = ijobs("/api/internal/jobs/activate/run", method="POST", body={})[0], ijobs("/api/internal/jobs/previews/run")[0]
+    check("Jobs-Hub: Start 202 schreibt Lauf, Akteur «Smart Albums» im Protokoll, fester Job ohne Funktion 400, GET 405",
+          st == 202 and len(rr) > n0 and any("«Linkvorschau-Bilder» gestartet" in e["what"] for e in _who)
+          and any("Takt «Öffentliche Galerie»" in e["what"] for e in _who) and _ar == 400 and _gr == 405,
+          (st, len(rr), n0, _ar, _gr))
     check("Jobs: ntfy-Adresse geprüft (nur http/https, genau ein Thema)",
           all(call_err("POST", "/api/jobs/ntfy", {"url": u}) for u in ["ftp://x/t", "https://ntfy.example.test", "https://ntfy.example.test/a/b"]))
     call("POST", "/api/jobs/ntfy", {"url": nurl})
@@ -1439,13 +1789,33 @@ try:
     titles = [x[2]["title"] for x in NT]
     check("Jobs: beide an – nach Fehler nur «wieder in Ordnung», keine doppelte Meldung",
           titles == ["Smart Albums: Testjob mit Fehler", "Smart Albums: Testjob wieder in Ordnung"], titles)
-    _ns.shutdown(); shutil.rmtree(_jd, ignore_errors=True); shutil.rmtree(_jd3, ignore_errors=True)
+    # Marken-neutral (1.0.164): Markenname als Parameter, englische Codes, api() nach Vertrag
+    _jd4 = tempfile.mkdtemp(); NT.clear(); FAIL["e"] = ["kaputt"]
+    jb = _jobs.Jobs(_jd4, 30, lambda *_: None, nurl, brand="Mosaik")
+    jb.add("t", "Testjob", "", lambda: {"summary": "s", "errors": list(FAIL["e"]), "details": ["Zeile"]})
+    jb.add("x", "Extern", "", None, kind="extern")
+    jrun()
+    _api = jb.api("mosaik", "0.5.20")
+    check("Jobs: Markenname als Parameter im ntfy-Titel, Status error/off englisch, api() ohne details und ntfy",
+          [x[2]["title"] for x in NT] == ["Mosaik: Testjob mit Fehler"] and jb.status()["jobs"][0]["status"] == "error"
+          and _api["brand"] == "mosaik" and _api["version"] == "0.5.20" and _api["instance"] == "app" and "queue" not in _api
+          and "details" not in _api["jobs"][0]["last"] and _api["jobs"][1]["actions"] == [] and "notify" not in _api["jobs"][0]
+          and jb.api("mosaik", "1", queue={"max": 1, "waiting": 0, "items": []})["queue"]["max"] == 1
+          and jb.history("t")["runs"][0]["details"] == ["Zeile"], (NT, _api))
+    FAIL["e"] = []; jrun(); jb.set_every("t", 0)
+    try:
+        jb.run_now("x"); _ext = "gestartet"
+    except ValueError as e:
+        _ext = str(e)
+    check("Jobs: Takt aus gibt Status off, extern lässt sich nicht starten",
+          jb.status()["jobs"][0]["status"] == "off" and "nicht starten" in _ext, (jb.status()["jobs"][0], _ext))
+    _ns.shutdown(); shutil.rmtree(_jd, ignore_errors=True); shutil.rmtree(_jd3, ignore_errors=True); shutil.rmtree(_jd4, ignore_errors=True)
     check("Jobs: Panel mit Takt, Laufprotokoll, ntfy und roter Kachel auf der Startseite (1.0.89)",
-          "jobs:['jobs','tJob','Jobs']" in _src and 'id="box_jobs"' in _src and "JB_B.open('runs'" in _src and 'id="jbList"' in _src and 'id="jbNtfy"' in _src
+          "jobs:['jobs','tJob','Jobs']" in _src and 'data-v="jobs"' in _src and "JB_B.open('runs'" in _src and 'id="jbList"' in _src and 'id="jbNtfy"' in _src
           and "'Job mit Fehler – ansehen'" in _src and "def scheduler" not in _py and "def sync_all" not in _py
           and "threading.Thread(target=JOBS.loop" in _py)
     check("Jobs als Liste mit Detail-Panel und Läufe-Panel wie die Alben (1.0.90)",
-          "JB_B=Blades('jobs')" in _src and "JB_B.open('job'" in _src and "onclick=\"jbOpenJob('" in _src
+          "JB_B=Blades('jobs')" in _src and "JB_B.open('job'" in _src and "`jbOpenJob('${x.key}')`" in _src
           and "jbRunsOpen('${x.key}')" in _src and "const full=true;" in _src and 'id="jbFilter"' not in _src)
     check("ntfy in den Einstellungen, Meldungen pro Job als Tabelle, im Job-Detail nur angezeigt (1.0.92)",
           _src.index('id="set"') < _src.index('id="jbNtfy"') < _src.index('id="acView"') and 'id="setNtfyJobs"' in _src
@@ -1458,18 +1828,29 @@ try:
           and "setDl(['${esc(a.lid)}']" in _src and "unshare('${esc(a.id)}')" in _src
           and "formPanel(RB,'pic','Profilbild: '+p.label,'pcForm',{level:RB.level('person')+1," in _src)
     check("Personen: Neue Person als Panel, Schritte im Personen-Panel (1.0.93)",
-          "askText('Name der neuen Person:')" not in _src and "formPanel(NPB,'newp','Neuer Empfänger','npForm'" in _src
+          "askText('Name der neuen Person:')" not in _src and "formPanel(NPB,'newp','Neue Person','npForm'" in _src
           and "${rcSteps(p)}" in _src and "function rcSaNew()" in _src)
-    check("Hilfe: eigene Box zwischen Jobs und Protokoll, Seiten als Panel mit vor/zurück, nicht mehr in Smart-Alben und Personen (1.0.94)",
-          _src.index('id="box_jobs"') < _src.index('id="box_hilfe"') < _src.index('id="box_protokoll"')
-          and "hilfe:['hilfe','tHelp','Hilfe']" in _src and "HB=Blades('hilfe')" in _src
-          and "HB.open('hlp',x.t," in _src and 'onclick="hlOpen(${i-1})"' in _src and 'onclick="hlOpen(${i+1})"' in _src
-          and _src.count('<section data-ch=') >= 24 and 'id="hlPagesEn"' in _src and 'data-t="Deaktivieren und löschen"' in _src and 'data-t="Deactivate and delete"' in _src
-          and 'class="card help"' not in _src and "rcHelp" not in _src and "RB.open('help'" not in _src)
+    _ix = lambda *ids: [_src.index(f'id="{x}"') for x in ids]
+    check("Album Creator: Protokoll auch beim älteren Dienst als Schritte, Rohzeilen nicht mehr direkt (1.0.156)",
+          "function acOldEvents(lines)" in _src and "(AC.api||1)<2?acOldEvents(AC.log)" in _src
+          and "Using the threads argument is deprecated" in _src and '<span translate="no">${esc(l)}</span>' not in _src)
+    check("Menü: Start und «Was möchtest du heute erstellen?» zuoberst, danach Gruppe «Erstellen» mit Smart-Alben (1.0.156)",
+          _src.index('id="box_start"') < _src.index('id="famBox"') < _src.index('<h2 class="leftGrp">Erstellen</h2>') < _src.index('id="box_alben"')
+          and _src.index('<aside id="left">\n<section class="box" id="box_start">') > 0)
+    check("Hilfe: Link auf die Hilfe-Seite im neuen Tab statt interner Hilfe, eigene Gruppe vor System, System neu geordnet, Album Creator unter Erstellen (1.0.152)",
+          _ix("box_alben", "box_empfaenger", "box_pgroups", "box_ac") == sorted(_ix("box_alben", "box_empfaenger", "box_pgroups", "box_ac"))
+          and _src.index('<h2 class="leftGrp">Hilfe</h2>') < _src.index('id="box_hilfe"') < _src.index('<h2 class="leftGrp">System</h2>')
+          and '<h2 class="leftGrp">Verwalten</h2>' in _src and '<h2 class="leftGrp">Teilen</h2>' not in _src  # Gruppe umbenannt (Roger, 1.0.179)
+          and _src.index('<h2 class="leftGrp">System</h2>') < _src.index('id="box_admin"')
+          and 'id="tHelp" class="paneBtn" href="https://help.immich.happy-pc.ch/de/smart-albums/ueberblick" target="_blank" rel="noopener"' in _src
+          and "'https://help.immich.happy-pc.ch/en/smart-albums/overview'" in _src
+          and '<a class="hmHelp" href="${HELP_URL}" target="_blank" rel="noopener">' in _src
+          and "hlPages" not in _src and "hlOpen" not in _src and "Blades('hilfe')" not in _src and 'id="hilfe"' not in _src
+          and "view('hilfe'" not in _src)
     check("Freigaben-Liste als Tabelle wie Smart-Alben, Personen und Freigaben mit Fertig-Fusszeile (1.0.98)",
           '<table class="ltab sat">' in _src and '<tbody id="saList">' in _src and "document.querySelectorAll('.sat th[data-k]')" in _src
           and "/api/assets/${esc(a.thumb)}/thumb" in _src and ".sat .hd" not in _src
-          and "const full=true;" in _src and "Smart Albums füllt es automatisch mit den passenden Fotos aus Immich" in _src and '"thumb": a.get("albumThumbnailAssetId")' in _py)
+          and "const full=true;" in _src and '"thumb": a.get("albumThumbnailAssetId")' in _py)
     check("Smart-Album-Panel: «Geteilt mit» nur Anzeige mit Link, Download, Übersicht und Weg zu Freigaben (1.0.97)",
           "abLink('Link',l.url)" in _src and "lkSw(l.dl,'Download erlaubt')" in _src and "function abPers(d,l,i)" in _src and "abLink('Persönliches Album'" not in _src
           and "onclick=\"abToShare('${d.albumId}')\">&gt;</button>" in _src
@@ -1491,7 +1872,7 @@ try:
           and "own?'Du bist hier':'›'" in _src and ".famHere{color:var(--muted);font-size:12px" in _src and "Ein Klick öffnet dort ein neues Projekt." in _src)
     check("Smart-Album, wo die Regel gemeint ist; Album bleibt für das Immich-Album (1.0.91)",
           "alben:['albums','tAlb','Smart-Alben']" in _src and "+ Neues Smart-Album</button>" in _src and "'Smart-Album bearbeiten':'Neues Smart-Album'" in _src
-          and "hmTile(DEFS.length,'Smart-Alben','alben')" in _src and "Neues Album" not in _src.replace("sqMode('new')\">Neues Album<", "") and ">Alben</h2>" not in _src
+          and "hmTile(DEFS.length,'Smart-Alben','alben')" in _src and "Neues Album" not in _src.replace("sqMode('new')\">Neues Album<", "").replace("Neues Album aus einer Suche", "") and ">Alben</h2>" not in _src
           and "Album fehlt in Immich" in _src and "'aktive Links'" in _src)
     check("Formulare als Panel rechts, Rückfragen als Leiste: keine Popups und Browserfenster mehr (1.0.89)",
           'id="edForm"' in _src and "AB.open('edit'" not in _src and "formPanel(AB,'edit'" in _src and "<dialog" not in _src
@@ -1637,10 +2018,10 @@ try:
           ".hmTiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))" in ui and "#viewPanel.home{width:680px" in ui and "@media (max-width:860px){#viewPanel.home{width:100%}}" in ui
           and "#viewPanel.home .hmSteps{grid-template-columns:repeat(3,minmax(0,1fr))}" in ui
           and "hmTile(DEFS.length,'Smart-Alben','alben')+hmTile(L.active??'–','aktive Links','links')" in ui
-          and "+hmTile(L.views??'–','Aufrufe','statistik')+hmTile(L.likes??'–','♥ Likes','statistik')+hmTile(pers,'Empfänger','empfaenger')" in ui
+          and "+hmTile(L.views??'–','Aufrufe','statistik')+hmTile(L.likes??'–','♥ Likes','statistik')+hmTile(pers,'Personen','empfaenger')" in ui
           and "@media (max-width:520px){.hmTiles{gap:6px}button.hmTile{padding:8px}.hmTile .v{font-size:18px}.hmTile .l{font-size:12px}}" in ui
           and ".hmTile .l{-webkit-hyphens:auto;hyphens:auto;overflow-wrap:break-word}" in ui and ".hmTile .l{overflow-wrap:anywhere" not in ui)
-    check("Tabellen Alben verwalten und Empfänger: Name kürzt, Besitzer/Erstellt/Zuletzt aktiv erst ab 1400 px (Globales Design 1.0.150)",
+    check("Tabellen Alben verwalten und Personen: Name kürzt, Besitzer/Erstellt/Zuletzt aktiv erst ab 1400 px (Globales Design 1.0.150)",
           ".sat td:nth-child(2),.rct td:nth-child(2){width:100%;max-width:0}" in ui and "@container (max-width:1399px){.sat .own,.rct .lo{display:none}}" in ui
           and '<th data-k="created" class="hs lo">Erstellt</th><th data-k="last" class="hs lo">Zuletzt aktiv</th>' in ui
           and '<th data-k="owner" class="hs own">Besitzer</th>' in ui and '<td class="hs own" translate="no">' in ui)
@@ -1650,12 +2031,15 @@ try:
     _en150 = open(os.path.join(os.path.dirname(os.path.abspath(APP)), "texts.en.js"), encoding="utf-8").read()
     check("EN-Texte Abgleich, «+ Source», Chip «Smart album», «Shared links»; «+ Gruppe» ohne leere Klammern (Globales Design 1.0.150)",
           all(x in _en150 for x in ['"Art": "Mode"', '"Exakt": "Exact"', '"Letzter Abgleich": "Last sync"', '"· {0} neu, {1} entfernt": "· {0} new, {1} removed"',
-              '"+ Quelle": "+ Source"', '"Geteilte Links": "Shared links"', '"+ Gruppe": "+ Group"', '"Download an": "Download on"', '"Alben mit mindestens einem gültigen Link mit Passwort": "Albums with at least one valid link with password"'])
+              '"+ Quelle": "+ Source"', '"Geteilte Links": "Shared links"', '"+ Klammer": "+ Bracket"', '"Download an": "Download on"', '"Alben mit mindestens einem gültigen Link mit Passwort": "Albums with at least one valid link with password"'])
           and "SAF_TIP[c]?` title=\"${SAF_TIP[c]}\"`" in ui and "dl:'Alben mit mindestens einem gültigen Link mit Download'" in ui
           and "Gruppe ( )" not in ui and "if(b.key==='smart')b.label=stT('Smart-Album','Smart album')" in ui)
     _i18n151 = open(os.path.join(os.path.dirname(os.path.abspath(APP)), "i18n.js"), encoding="utf-8").read()
     check("EN-Zähler mit 1 in der Einzahl, z. B. «1 folder» (Globales Design 1.0.151)",
           'folders: "folder"' in _i18n151 and 'recipients: "recipient"' in _i18n151 and "m[1] + one(out) + m[3]" in _i18n151)
+    check("EN-Einzahl auch in der Statistik und ihren Tooltips (data-en-one, Globales Design 1.0.152)",
+          '<div id="stats" style="display:none" translate="no" data-en-one>' in ui and "STtip.setAttribute('data-en-one','')" in ui
+          and 'days: "day"' in _i18n151 and "if (oneEl(n)) oneNode(n)" in _i18n151)
     check("Startseite: unter 600 px «Auf einen Blick» 3 + 2 ohne Silbentrennung, «Mehr in der Hilfe» in Akzentfarbe (Globales Design 1.0.149)",
           "@media (max-width:599px){.hmTiles{grid-template-columns:repeat(3,minmax(0,1fr))}.hmTile .v,.hmTile .l{-webkit-hyphens:none;hyphens:none;overflow-wrap:normal}}" in ui
           and ".hmMore .hmHelp{grid-column:1/-1;font-size:14px;color:var(--acc);text-decoration:underline}" in ui)
@@ -1665,12 +2049,13 @@ try:
           and "textarea{width:100%;font:inherit;padding:8px;" not in ui
           and "input[type=color]{background:var(--bg);border:1px solid var(--line);border-radius:5px}" in ui and "#viewPanel.full>*,.blade.panel>*{flex-shrink:0}" in ui)
 
-    def hint_ok(res, code, grund):  # Hinweisseite mit Umami (1.0.116): Grund, Pfad /s/, kein Code, CSP mit Umami
+    def hint_ok(res, code, grund):  # Hinweisseite mit Umami (1.0.116, 1.0.174): Grund, Pfad /link/hinweis, kein Code, CSP mit Umami
         st, pg, hd = res
         csp = hd.get("Content-Security-Policy", "")
-        return (st == code and f'data-k="s" data-g="{grund}"' in pg and 'data-auto-track="false"' in pg
-                and 'data-before-send="saWait"' in pg and 'data-website-id="id-lnk"' in pg
-                and "script-src https://umami.example.test 'sha256-" in csp and "connect-src https://umami.example.test" in csp)
+        return (st == code and f'data-g="{grund}"' in pg and 'data-k=' not in pg and 'data-path="/link/hinweis"' in pg
+                and 'data-before-send="hpSend"' in pg and 'data-website-id="id-lnk"' in pg and "hp.track('Hinweis'" in pg
+                and "script-src https://umami.example.test 'sha256-" in csp and csp.count("'sha256-") == 2
+                and "connect-src https://umami.example.test" in csp)
     rq_pf = urllib.request.Request(f"http://127.0.0.1:{LPORT}/s/{nc}", data=b"pw=falsch", headers={"X-Real-IP": "10.8.1.1"})
     try:
         with opener.open(rq_pf) as r_pf: st_pf, body_pf, hd_pf = r_pf.status, r_pf.read().decode(), r_pf.headers
@@ -2029,7 +2414,10 @@ try:
     check("Galerie: App-Symbol entfernt", gweb("/apple-touch-icon.png")[0] == 404 and b"apple-touch-icon" not in gweb("/")[1]
           and call("GET", "/api/gallery")["icon"] == "")
     check("Umami: Galerie mit eigener Website-ID, ohne Suchtext in der Adresse, per CSP erlaubt",
-          '<script defer src="https://umami.example.test/script.js" data-website-id="id-gal" data-exclude-search="true">' in body.decode()
+          '<script src="/hp-umami.js" data-brand="smart-album" data-path="/galerie/"></script><script defer src="https://umami.example.test/hp.js"'
+          ' data-website-id="id-gal" data-tag="smart-album" data-before-send="hpSend" data-exclude-search="true" data-exclude-hash="true">' in body.decode()
+          and 'data-path="/galerie/foto"' in gweb("/p/a1")[1].decode() and 'data-path="/galerie/foto"' in gweb("/a/familie/p/a1")[1].decode()
+          and gweb("/hp-umami.js")[0] == 200 and "{{HP_PATH}}" not in body.decode()
           and "script-src 'self' https://umami.example.test;" in hd["Content-Security-Policy"]
           and "connect-src 'self' https://umami.example.test;" in hd["Content-Security-Policy"], hd["Content-Security-Policy"])
     st, svg, hd = gweb("/qr.svg?p=" + urllib.parse.quote("/a/familie/p/a3?view=tiles"))
@@ -2604,7 +2992,7 @@ try:
     fl = call("GET", "/api/links")
     fx = {r["id"]: r for r in fl["links"] if r.get("sourceKey") != "immich"}
     check("Fremde Quellen: Mosaik mit Schlüssel geholt, Collage 401 und Reels unerreichbar ausgegraut, Immich unverändert",
-          "Bearer shares-test-key" in seen_auth and fl["sources"].get("mosaik") == {"label": "Mosaik", "ok": True}
+          "Bearer shares-test-key" in seen_auth and {k: v for k, v in fl["sources"].get("mosaik", {}).items() if k != "at"} == {"label": "Mosaik", "ok": True, "stale": False}
           and fl["sources"]["collage"]["ok"] is False and fl["sources"]["reels"]["ok"] is False and "smart" not in fl["sources"]
           and any(r.get("sourceKey") == "immich" for r in fl["links"]), fl["sources"])
     m1 = fx.get("mosaik:m1") or {}
@@ -2633,16 +3021,16 @@ try:
     sl = {l["id"]: l for l in sx["links"]}
     sm1 = sl.get("mosaik:m1") or {}
     check("Statistik: Marken in fester Reihenfolge, Smart ohne Downloads, Collage/Reels nicht erreichbar",
-          [b["key"] for b in sx["brands"]] == ["smart", "mosaik", "collage", "reels"] and sb["smart"]["downloads"] is False
-          and sb["mosaik"] == {"key": "mosaik", "label": "Mosaik", "ok": True, "works": True, "storage": True, "downloads": True}
+          [b["key"] for b in sx["brands"]] == ["smart", "mosaik", "collage", "reels", "zip", "upload"] and sb["smart"]["downloads"] is False
+          and {k: v for k, v in sb["mosaik"].items() if k != "at"} == {"key": "mosaik", "label": "Mosaik", "ok": True, "works": True, "storage": True, "downloads": True, "stale": False}
           and sb["collage"]["ok"] is False and sb["reels"]["works"] is False and sx["today"] == _vd_today, sx["brands"])
     check("Statistik: Markenfilter nach dem ersten Laden gezeichnet (Chips fehlten, wenn die Box vor den Daten offen war)",
           "await stLoad();stCtl();stRender()" in open(os.path.join(HERE, "..", "app", "index.html"), encoding="utf-8").read())
     _ui = open(os.path.join(HERE, "..", "app", "index.html"), encoding="utf-8").read()
     _en = open(os.path.join(HERE, "..", "app", "texts.en.js"), encoding="utf-8").read()
-    check("Smart-Tags UI (1.0.145): Editor, Tag ändern, Suche mit Ziel Tag, Album-Knopf, Hilfe DE/EN, Texte EN",
+    check("Smart-Tags UI (1.0.145): Editor, Tag ändern, Suche mit Ziel Tag, Album-Knopf, Texte EN",
           all(x in _ui for x in ("function stgOpen(", "function retagOpen(", 'id="sqMTag"', "function stgForAlbum(", "function stgBlocked("))
-          and _ui.count('data-k="smart-tags"') == 2 and "const STG=" in _ui and "const ST=" not in _ui
+          and "const STG=" in _ui and "const ST=" not in _ui
           and all(f'"{k}":' in _en for k in ("Smart-Tags", "Speichern und jetzt taggen", "Wieder zulassen", "Tag ändern …", "Ändern")))
     check("Tags: laufender Auftrag von Hand in der Kachel Tags, auch nach dem Zurückkommen (1.0.146)",
           'id="tgRun"' in _ui and "async function tgRunWatch(" in _ui and "tgRunWatch()});" in _ui and "localStorage.tgRunSeen=r.finished" in _ui
@@ -2865,8 +3253,11 @@ try:
     wait_for(lambda: "/og/wait/" in lget(f"/og/g/{vslug}.js")[1], 8)
     st, js, hd = lget(f"/og/g/{vslug}.js")
     st2, js2, _ = lget("/og/g/sltest-bald.js")
-    check("Gültig ab: Skript /og/g/ leitet gesperrte Links zur Hinweisseite, sonst leer", st == 200 and f"/og/wait/{vslug}" in js
-          and hd["Content-Type"].startswith("text/javascript") and hd["Cache-Control"] == "no-store" and st2 == 200 and js2 == "", (st, js, js2))
+    check("Gültig ab: Skript /og/g/ leitet gesperrte Links zur Hinweisseite, sonst nur Umami (still neben dem alten hpLink-Tracker)",
+          st == 200 and f"/og/wait/{vslug}" in js and "hpUmami.create" not in js
+          and hd["Content-Type"].startswith("text/javascript") and hd["Cache-Control"] == "no-store" and st2 == 200
+          and "/og/wait/" not in js2 and "hpUmami.create({brand:\"smart-album\",path:'/link/'})" in js2
+          and '"data-website-id": "id-lnk"' in js2 and 'data-before-send="hpLink"' in js2, (st, js[:200], js2[-400:]))
     st, pg, _ = lget(f"/og/wait/{vslug}", {"Accept-Language": "de-CH,de;q=0.9"})
     st_en, pg_en, _ = lget(f"/og/wait/{vslug}", {"Accept-Language": "en-GB"})
     d3 = d_(3)
@@ -2875,9 +3266,9 @@ try:
           and st_en == 200 and f"This link is valid from {en_d}." in pg_en, (pg[-200:], pg_en[-200:]))
     st_u, pg_u, hd_u = lget(f"/og/wait/{vslug}")
     csp_u = hd_u.get("Content-Security-Policy", "")
-    check("Gültig ab: Hinweisseite mit Umami (ohne Auto-Track, Pfad /s/, Ereignis «Hinweis»), Slug nirgends, CSP erlaubt Umami",
-          st_u == 200 and 'data-website-id="id-lnk"' in pg_u and 'data-auto-track="false"' in pg_u and 'data-tag="smart-album"' in pg_u
-          and 'data-k="s" data-g="noch-nicht"' in pg_u and "umami.track('Hinweis',{grund:g})" in pg_u and vslug not in pg_u
+    check("Gültig ab: Hinweisseite mit Umami (Pfad /link/hinweis, Ereignis «Hinweis»), Slug nirgends, CSP erlaubt Umami",
+          st_u == 200 and 'data-website-id="id-lnk"' in pg_u and 'data-path="/link/hinweis"' in pg_u and 'data-tag="smart-album"' in pg_u
+          and 'data-g="noch-nicht"' in pg_u and "hp.track('Hinweis'," in pg_u and vslug not in pg_u
           and "script-src https://umami.example.test 'sha256-" in csp_u and "connect-src https://umami.example.test" in csp_u, (pg_u[-500:], csp_u))
 
     def wait_html(**kv):  # Hinweisseite beim Import mit/ohne UMAMI_LINKS_ID, Key-Link (share)
@@ -2886,7 +3277,7 @@ try:
         return subprocess.run([sys.executable, "-I", "-c", f"import sys;sys.path.insert(0,{os.path.dirname(APP)!r});import app;"
                                "sys.stdout.buffer.write(app.wait_page('2030-05-01','de','share').encode())"], env=e, capture_output=True, timeout=30).stdout.decode("utf-8")
     w1, w0 = wait_html(UMAMI_LINKS_ID="id-lnk"), wait_html()
-    check("Gültig ab: Umami nur mit UMAMI_LINKS_ID, Key-Link zählt als /share/", 'data-website-id="id-lnk"' in w1 and 'data-k="share"' in w1
+    check("Gültig ab: Umami nur mit UMAMI_LINKS_ID, auch Key-Links als /link/hinweis", 'data-website-id="id-lnk"' in w1 and 'data-path="/link/hinweis"' in w1
           and "ab 01.05.2030" in w1 and "<script" not in w0 and "ab 01.05.2030" in w0, (w1[-300:], w0[-300:]))
     check("Gültig ab: kein Vorschaubild, kein Zähler", lget(f"/og/{vslug}.jpg")[0] == 404
           and hit(f"/og/v/{vslug}.gif", "10.7.0.20") == (200, "image/gif") and not LL()[vid].get("views"), LL()[vid].get("views"))
@@ -2908,7 +3299,7 @@ try:
           (mlink(vid), plog()[-300:]))
     st, js, _ = lget(f"/og/g/{vslug}.js")
     st_w, _, hd_w = lget(f"/og/wait/{vslug}")
-    check("Gültig ab: nach der Freischaltung leeres Skript, Hinweisseite leitet zum Link", js == "" and st_w == 302
+    check("Gültig ab: nach der Freischaltung kein Umleiten mehr, Hinweisseite leitet zum Link", "/og/wait/" not in js and st_w == 302
           and hd_w["Location"] == f"https://links.example.test/s/{vslug}", (js, st_w, hd_w.get("Location")))
     # gültigen Link sperren, wieder sofort gültig machen, löschen; in Immich gelöschter Link
     call("POST", f"/api/links/{vid}/validfrom", {"validFrom": d_(4)})
@@ -3077,6 +3468,654 @@ try:
                                               "Datum im Namen ausblenden", "+ Smart-Album aus diesem Ordner", "Ordner wählen")))
     for i in (fd, f23):
         call("DELETE", f"/api/defs/{i}")
+    # --- Kiosk-Register (Jobs-Hub, 1.0.166): SMART_HUB_KIOSK_API_KEY nur einmal sichtbar, Verbindung testen, entfernen ----------
+    import threading as _kth
+    from http.server import BaseHTTPRequestHandler as _KBH, ThreadingHTTPServer as _KTS
+    kiosk_key, kiosk_seen = [""], []
+    class _Kiosk(_KBH):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            kiosk_seen.append((self.path, self.headers.get("Authorization")))
+            if self.headers.get("Authorization") != f"Bearer {kiosk_key[0]}":
+                self.send_response(401); self.end_headers(); return
+            body = json.dumps({"api": 1, "brand": "collage", "instance": "Kiosk Stube", "version": "0.3.1",
+                               "jobs": [{"key": "render", "name": "Rendern", "status": "ok", "actions": ["run"]}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+    ksrv = _KTS(("127.0.0.1", 0), _Kiosk); KP = ksrv.server_address[1]; _kth.Thread(target=ksrv.serve_forever, daemon=True).start()
+    kc = call("POST", "/api/kiosks", {"name": "Kiosk Stube", "type": "collage", "url": f"http://127.0.0.1:{KP}/"})
+    kid, kiosk_key[0] = kc["kiosk"]["id"], kc["key"]
+    kl = call("GET", "/api/kiosks")
+    check("Kioske: Anlegen gibt den Schlüssel einmal zurück, die Liste nie",
+          kc["key"].startswith("hk_") and kc["kiosk"]["url"] == f"http://127.0.0.1:{KP}" and [k["id"] for k in kl["kiosks"]] == [kid]
+          and kc["key"] not in json.dumps(kl) and "key" not in kl["kiosks"][0] and kl["types"] == {"collage": "Collage", "puzzle": "Puzzle"}, kl)
+    kt = call("POST", f"/api/kiosks/{kid}/test")
+    check("Kioske: Verbindung testen mit Bearer SMART_HUB_KIOSK_API_KEY zeigt Typ, Version, Instanz, Jobs, ms",
+          kt["ok"] and (kt["brand"], kt["version"], kt["instance"], kt["jobs"]) == ("collage", "0.3.1", "Kiosk Stube", 1)
+          and isinstance(kt["ms"], int) and kiosk_seen[-1] == ("/api/internal/jobs", f"Bearer {kc['key']}")
+          and kc["key"] not in json.dumps(kt), kt)
+    k_old = kiosk_key[0]
+    kn = call("POST", f"/api/kiosks/{kid}/key")
+    kt_old = call("POST", f"/api/kiosks/{kid}/test")
+    kiosk_key[0] = kn["key"]
+    kt_new = call("POST", f"/api/kiosks/{kid}/test")
+    check("Kioske: «Neu erzeugen» macht den alten Schlüssel sofort ungültig",
+          kn["key"] != k_old and kiosk_seen[-1][1] == f"Bearer {kn['key']}" and kt_old["ok"] is False and "401" in kt_old["error"]
+          and kt_new["ok"] and kn["key"] not in json.dumps(call("GET", "/api/kiosks")), (kt_old, kt_new))
+    ku = call("PUT", f"/api/kiosks/{kid}", {"name": "Kiosk Küche"})
+    k_bad = [call_err("POST", "/api/kiosks", b) for b in ({"name": "X", "type": "reels", "url": "http://a"},
+                                                            {"name": "X", "type": "puzzle", "url": "javascript:alert(1)"}, {"name": "", "type": "puzzle", "url": "http://a"})]
+    check("Kioske: Speichern ändert Name, Ungültiges 400, Unbekanntes 404",
+          ku["kiosk"]["name"] == "Kiosk Küche" and all(": 400 " in e for e in k_bad)
+          and ": 404 " in call_err("POST", "/api/kiosks/nope/test") and ": 404 " in call_err("DELETE", "/api/kiosks/nope"), k_bad)
+    kfile = open(os.path.join(data, "kiosks.json"), encoding="utf-8").read()
+    fam_now = open(fam_file, encoding="utf-8").read() if os.path.exists(fam_file) else ""
+    check("Kioske: in kiosks.json, nicht in family.json; nie mit SMART_HUB_API_KEY",
+          kn["key"] in kfile and "Kiosk" not in fam_now and all(a != "Bearer shares-test-key" for _, a in kiosk_seen))
+    call("DELETE", f"/api/kiosks/{kid}")
+    kprot = [e["what"] for e in call("GET", "/api/protocol")["entries"]]
+    check("Kioske: Entfernen und Protokoll (ohne Schlüssel)",
+          call("GET", "/api/kiosks")["kiosks"] == [] and "Kioske: «Kiosk Stube» (Collage) angelegt, Schlüssel erzeugt" in kprot
+          and "Kioske: «Kiosk Küche» entfernt" in kprot and any("Schlüssel für «Kiosk Stube» neu erzeugt" in w for w in kprot)
+          and not any("hk_" in w for w in kprot), kprot[:8])
+    # --- Kioske als eigener Kasten (1.0.169): Admin-Adresse, Detail, Pausieren, Verbindung, ntfy bei Ausfall ----------
+    kc3 = call("POST", "/api/kiosks", {"name": "Kiosk Saal", "type": "puzzle", "url": f"http://127.0.0.1:{KP}",
+                                       "adminUrl": "http://10.0.0.20:8121/admin/"})
+    k3, kiosk_key[0] = kc3["kiosk"]["id"], kc3["key"]
+    k3bad = [call_err("POST", "/api/kiosks", {"name": "Y", "type": "puzzle", "url": f"http://127.0.0.1:{KP}", "adminUrl": a})
+             for a in ("javascript:alert(1)", "10.0.0.20:8121")]
+    k3a = call("PUT", f"/api/kiosks/{k3}", {"adminUrl": "https://kiosk-saal.example.test"})
+    call("POST", f"/api/kiosks/{k3}/test")
+    k3d = call("GET", f"/api/kiosks/{k3}")
+    k3k = k3d["kiosk"]
+    check("Kioske 1.0.169: Admin-Adresse mit und ohne Port geprüft, Detail mit Verbindung, Verlauf, Schlüssel nur mit Datum, Jobs",
+          kc3["kiosk"]["adminUrl"] == "http://10.0.0.20:8121/admin" and all(": 400 " in e for e in k3bad)
+          and k3a["kiosk"]["adminUrl"] == "https://kiosk-saal.example.test"
+          and k3k["status"] == "online" and k3k["version"] == "0.3.1" and k3k["lastOk"] and k3k["fails"] == 0
+          and k3k["created"] == k3k["keySet"] and k3k["keyRenewed"] is None and k3k["paused"] is False
+          and "key" not in k3k and kc3["key"] not in json.dumps(k3d)
+          and [j["name"] for j in k3d["jobs"]] == ["Rendern"] and k3d["stats"] is None
+          and ": 404 " in call_err("GET", "/api/kiosks/nope"), k3d)
+    kiosk_key[0] = "falsch"
+    hjrow = lambda r: next(x for x in r["sources"] if x["src"] == f"kiosk_{k3}")
+    hj1 = hjrow(call("GET", "/api/hub/jobs?fresh=1"))  # erster Fehlversuch
+    k3e = call("GET", f"/api/kiosks/{k3}")["kiosk"]  # das Detail fragt selbst live ab: zweiter Fehlversuch
+    check("Kioske 1.0.169: Abruf durch Jobs hält Fehler fest (Zeit und Meldung), letzter Erfolg bleibt",
+          k3e["status"] == "online" and k3e["fails"] == 2 and k3e["lastErr"]["msg"] == "Schlüssel abgelehnt (401)"
+          and k3e["lastErr"]["when"] and k3e["lastOk"] == k3k["lastOk"], k3e)
+    hj2 = hjrow(call("GET", "/api/hub/jobs"))  # zweiter Fehlversuch steht im Register, Jobs-Kasten ebenfalls online
+    k3o = call("GET", f"/api/kiosks/{k3}")["kiosk"]  # dritter Fehlversuch, Tests: KIOSK_DOWN_MIN=0
+    check("Kioske 1.0.169: «nicht erreichbar» erst mit der Alarm-Schwelle (3 Fehlversuche, KIOSK_DOWN_MIN), davor online",
+          k3o["status"] == "offline" and k3o["fails"] == 3, k3o)
+    hj3 = hjrow(call("GET", "/api/hub/jobs"))  # aus dem Cache, Status aber frisch aus dem Register
+    check("Kioske 1.0.169: Jobs-Kasten liest den Status aus dem Register: nach 1 und 2 Fehlversuchen online, ab der Schwelle offline",
+          not hj1["ok"] and hj1["status"] == "online" and hj1["lastErr"]["msg"] == "Schlüssel abgelehnt (401)"
+          and not hj2["ok"] and hj2["status"] == "online" and hj3["status"] == "offline", (hj1, hj2, hj3))
+    kiosk_key[0] = kc3["key"]
+    kp = call("PUT", f"/api/kiosks/{k3}", {"paused": True})
+    n_k = len(kiosk_seen)
+    hjp = call("GET", "/api/hub/jobs?fresh=1")
+    kpd = call("GET", f"/api/kiosks/{k3}")
+    kpbad = call_err("PUT", f"/api/kiosks/{k3}", {"paused": "ja"})
+    kpr = call("PUT", f"/api/kiosks/{k3}", {"paused": False})
+    kprot3 = [e["what"] for e in call("GET", "/api/protocol")["entries"]]
+    check("Kioske 1.0.169: pausiert = nicht abgerufen, nicht in Jobs, kein Fehler; Fortsetzen; Protokoll",
+          kp["kiosk"]["paused"] is True and kp["kiosk"]["status"] == "paused" and kp["kiosk"]["fails"] == 0
+          and f"kiosk_{k3}" not in [s["src"] for s in hjp["sources"]] and len(kiosk_seen) == n_k and kpd["jobs"] is None
+          and ": 400 " in kpbad and kpr["kiosk"]["paused"] is False
+          and "Kioske: «Kiosk Saal» pausiert" in kprot3 and "Kioske: «Kiosk Saal» fortgesetzt" in kprot3, (kp, kprot3[:6]))
+    _ns2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Ntfy); threading.Thread(target=_ns2.serve_forever, daemon=True).start()
+    call("POST", "/api/jobs/ntfy", {"url": f"http://127.0.0.1:{_ns2.server_address[1]}/smart-test"})
+    NT.clear()
+    kiosk_key[0] = "falsch"
+    k3ev = [call("POST", f"/api/kiosks/{k3}/test").get("event") for _ in range(5)]
+    for _ in range(40):
+        if NT: break
+        time.sleep(0.1)
+    n_down = len(NT)
+    kiosk_key[0] = kc3["key"]
+    k3up = call("POST", f"/api/kiosks/{k3}/test").get("event")
+    for _ in range(40):
+        if len(NT) > n_down: break
+        time.sleep(0.1)
+    call("POST", "/api/jobs/ntfy", {"url": ""}); _ns2.shutdown()
+    kt3 = [n[2]["title"] for n in NT]
+    kprot4 = [e["what"] for e in call("GET", "/api/protocol")["entries"]]
+    check("Kioske 1.0.169: ntfy nach 3 Fehlern in Folge einmal pro Ausfall, Entwarnung wenn wieder da (über Smart-ntfy)",
+          k3ev == [None, None, "down", None, None] and k3up == "up" and n_down == 1
+          and kt3 == ["Smart Albums: Kiosk «Kiosk Saal» nicht erreichbar", "Smart Albums: Kiosk «Kiosk Saal» wieder erreichbar"]
+          and "Schlüssel abgelehnt (401)" in NT[0][2]["message"] and NT[0][2]["priority"] == 4
+          and "Kioske: «Kiosk Saal» nicht erreichbar, Meldung verschickt" in kprot4
+          and "Kioske: «Kiosk Saal» wieder erreichbar" in kprot4 and not any("hk_" in n[2]["message"] for n in NT), (k3ev, k3up, NT))
+    call("DELETE", f"/api/kiosks/{k3}")
+    ksrv.shutdown()
+    _ui = open(os.path.join(HERE, "..", "app", "index.html"), encoding="utf-8").read()
+    _en = open(os.path.join(HERE, "..", "app", "texts.en.js"), encoding="utf-8").read()
+    check("Kioske UI: Abschnitt in den Einstellungen, Schlüssel einmal mit Kopieren, Detail mit Entfernen/Neu erzeugen/Testen, EN",
+          'id="kioskList"' in _ui and "function kioskLoad(" in _ui and "function kioskOpen(" in _ui and "function kioskKeyHtml(" in _ui
+          and all(f'"{k}":' in _en for k in ("Kioske", "Kiosk registrieren", "Schlüssel neu erzeugen", "Verbindung testen",
+                                              "Dieser Schlüssel wird nur jetzt angezeigt.", "Kiosk entfernen?")))
+    # --- Jobs-Hub (1.0.167): alle Quellen und Kioske, steuern über /api/hub/…, 409 «läuft schon», 400 Meldung der Marke ----------
+    import http.server, threading
+    from datetime import datetime
+    hub_seen, hub_key = [], [""]
+    class _HubSrc(_KBH):
+        def log_message(self, *a): pass
+        def _ok(self):
+            hub_seen.append((self.command, self.path, self.headers.get("Authorization")))
+            if self.headers.get("Authorization") not in ("Bearer shares-test-key", f"Bearer {hub_key[0]}"):
+                self.send_response(401); self.end_headers(); return False
+            return True
+        def _send(self, code, obj=None):
+            b = json.dumps(obj).encode() if obj is not None else b""
+            self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+        def do_GET(self):
+            if not self._ok(): return
+            brand = "mosaik" if self.path.startswith("/m/") else "collage"
+            if self.path == "/k/api/internal/stats":
+                return self._send(200, {"api": 1, "brand": "collage", "storage": {"bytes": 2048, "files": 3, "measured": "2026-12-03T05:00:00Z"},
+                                        "works": [{"id": "kw1", "title": "Fest", "created": "2026-12-01T10:00:00Z", "video": False, "bytes": 999}],
+                                        "links": [{"work": "kw1", "created": "2026-12-01T10:00:00Z", "expires": None,
+                                                   "views": 5, "viewDays": [{"date": _vd_today, "views": 5}], "likes": 1,
+                                                   "likeDays": [{"date": _vd_today, "likes": 1}], "video": False},
+                                                  {"id": "ks2", "work": "kw1", "title": "Puzzle-Art", "active": False, "views": 2},
+                                                  {"id": "kaputt!"}, {"views": 3}]})
+            if self.path.startswith("/k/api/internal/protocol"):  # Protokoll-Vertrag (ME 04.12.2026)
+                return self._send(200, {"api": 1, "brand": "collage", "instance": "kiosk", "version": "0.5.0", "entries": [
+                    {"when": "2099-01-01T08:00:00+00:00", "who": "Roger", "what": "Werk «Fest» erstellt", "level": "warn", "geheim": "x"},
+                    {"when": "2000-01-01T08:00:00Z", "what": "Aufräumen: 2 Werke gelöscht"}, {"who": "ohne Zeit", "what": "weg"}, "kaputt"]})
+            if self.path.startswith("/m/api/internal/protocol"):
+                return self._send(404, {"error": "not found"})
+            if "/api/internal/jobs/runs" in self.path:
+                return self._send(200, {"runs": [{"job": "render", "start": "2026-12-03T10:00:00", "end": "2026-12-03T10:01:00", "secs": 60,
+                                                  "ok": True, "trigger": "hand", "summary": "1 Collage", "details": ["a.jpg"]}]})
+            q = {"max": 1, "waiting": 1, "items": [
+                {"id": "q1", "title": "Poster", "kind": "Mosaik", "state": "running", "progress": 0.4, "started": "2026-12-03T10:00:00",
+                 "by": "Roger", "actions": ["cancel"], "geheim": "x"},
+                {"id": "q2", "title": "Karte", "kind": "Mosaik", "state": "waiting", "by": "Anna", "actions": []}],
+                "recent": [{"id": "r1", "title": "Alt", "kind": "Mosaik", "state": "failed", "by": "Roger", "error": "Speicher voll",
+                            "started": datetime.now().isoformat(timespec="seconds"), "ended": datetime.now().isoformat(timespec="seconds"),
+                            "actions": ["retry"]}]}
+            body = {"api": 1, "brand": brand, "instance": "Hub-Test", "version": "0.9.1", "unbekannt": {"x": 1},
+                    "jobs": [{"key": "render", "name": "Rendern", "kind": "takt", "every": 60, "status": "error", "errors": 2, "actions": ["run", "every", "zaubern"]},
+                             {"key": "busy", "name": "Busy", "kind": "extern", "status": "behind", "actions": ["run"]}]}
+            if brand == "mosaik":
+                body["queue"] = q
+            self._send(200, body)
+        def do_POST(self):
+            if not self._ok(): return
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            p = self.path.split("/", 2)[2]
+            if p == "api/internal/jobs/busy/run":
+                return self._send(409, {"error": "already running"})
+            if p == "api/internal/jobs/render/every":
+                return self._send(400, {"error": "Takt: 15 bis 1440 Minuten"})
+            if p == "api/internal/jobs/render/run":
+                return self._send(202, {"ok": True})
+            if p == "api/internal/queue/q1/cancel":
+                return self._send(202, {"ok": True})
+            if p == "api/internal/jobs/render/pause":
+                return self._send(200, {"key": "render", "paused": True})
+            if p == "api/internal/queue/r1/retry":
+                return self._send(202, {"id": "q3"})
+            return self._send(404, {"error": "nicht gefunden"})
+    hsrv = _KTS(("127.0.0.1", 0), _HubSrc); HP = hsrv.server_address[1]; _kth.Thread(target=hsrv.serve_forever, daemon=True).start()
+    with open(fam_file, "w", encoding="utf-8") as f:
+        json.dump([{"id": "smart", "name": "Immich Smart Albums", "url": f"http://127.0.0.1:{PORT}"},
+                   {"id": "reels", "name": "Reels", "url": f"http://127.0.0.1:{free_port()}"},
+                   {"id": "mosaik", "name": "Mosaik", "url": f"http://127.0.0.1:{HP}/m"}], f)
+    hk = call("POST", "/api/kiosks", {"name": "Kiosk Hub", "type": "collage", "url": f"http://127.0.0.1:{HP}/k"})
+    hkid, hub_key[0] = hk["kiosk"]["id"], hk["key"]
+    hsrc = f"kiosk_{hkid}"
+    hj = call("GET", "/api/hub/jobs?fresh=1")
+    hby = {s["src"]: s for s in hj["sources"]}
+    n_seen = len(hub_seen)
+    hj2 = call("GET", "/api/hub/jobs")
+    check("Jobs-Hub: Smart, Familie und Kioske in Markenreihenfolge, Kiosk nach seiner Marke, Unerreichbares ausgegraut, Cache",
+          [s["src"] for s in hj["sources"]] == ["smart", "mosaik", hsrc, "reels"]
+          and hby["smart"]["ok"] and any(j["key"] == "sync" for j in hby["smart"]["data"]["jobs"])
+          and hby["reels"]["ok"] is False and hby["reels"]["reason"] == "nicht erreichbar"
+          and hby[hsrc]["kiosk"] and hby[hsrc]["label"] == "Kiosk Hub" and hby[hsrc]["brand"] == "collage" and "queue" not in hby[hsrc]["data"]
+          and hby["mosaik"]["data"]["queue"]["items"][0]["actions"] == ["cancel"] and "geheim" not in json.dumps(hj) and "unbekannt" not in json.dumps(hj)
+          and hby["mosaik"]["data"]["jobs"][0]["actions"] == ["run", "every"] and hby["mosaik"]["data"]["jobs"][1]["kind"] == "extern"
+          and hk["key"] not in json.dumps(hj) and "shares-test-key" not in json.dumps(hj)
+          and hj2["at"] == hj["at"] and len(hub_seen) == n_seen
+          and ("GET", "/k/api/internal/jobs", f"Bearer {hk['key']}") in hub_seen and ("GET", "/m/api/internal/jobs", "Bearer shares-test-key") in hub_seen,
+          [(s["src"], s["ok"]) for s in hj["sources"]])
+    # 1.0.170: Marken-Quelle (reels, nicht erreichbar) erst ab der Kiosk-Schwelle «nicht erreichbar» (Tests: KIOSK_DOWN_MIN=0)
+    hr1 = hby["reels"]
+    hr2 = next(s for s in call("GET", "/api/hub/jobs?fresh=1")["sources"] if s["src"] == "reels")
+    hr3 = next(s for s in call("GET", "/api/hub/jobs?fresh=1")["sources"] if s["src"] == "reels")
+    hr3c = next(s for s in call("GET", "/api/hub/jobs")["sources"] if s["src"] == "reels")
+    check("Jobs-Hub 1.0.170: Marken-Quelle nach 1 und 2 Fehlversuchen online mit «Letzter Versuch», ab der Schwelle nicht erreichbar",
+          hr1["status"] == "online" and not hr1["ok"] and hr1["lastErr"]["msg"] == "nicht erreichbar" and hr1["lastErr"]["when"]
+          and hr2["status"] == "online" and hr3["status"] == "offline" and hr3c["status"] == "offline"
+          and hby["mosaik"]["status"] == "online" and hby["mosaik"]["lastErr"] is None, (hr1, hr2, hr3))
+    hr = call("GET", f"/api/hub/{hsrc}/jobs/runs?job=render&n=5")
+    h409 = call_err("POST", f"/api/hub/{hsrc}/jobs/busy/run")
+    h400 = call_err("POST", f"/api/hub/{hsrc}/jobs/render/every", {"minutes": 7})
+    h202 = call_err("POST", f"/api/hub/{hsrc}/jobs/render/run")
+    hc = call_err("POST", "/api/hub/mosaik/queue/q1/cancel")
+    hc404 = call_err("POST", "/api/hub/mosaik/queue/q9/cancel")
+    hbad = [call_err("POST", "/api/hub/nope/jobs/render/run"), call_err("POST", "/api/hub/reels/jobs/render/run"),
+            call_err("POST", f"/api/hub/{hsrc}/jobs/render/zaubern"), call_err("POST", f"/api/hub/{hsrc}/jobs/b%20se/run")]
+    check("Jobs-Hub: Läufe, starten 202, 409 «läuft schon», 400 mit Meldung der Marke, Abbrechen 202/404, Unbekanntes 404, Unerreichbares 502",
+          hr["runs"][0]["details"] == ["a.jpg"] and ("GET", "/k/api/internal/jobs/runs?job=render&n=5", f"Bearer {hk['key']}") in hub_seen
+          and ": 409 " in h409 and "läuft schon" in h409 and ": 400 " in h400 and "Takt: 15 bis 1440 Minuten" in h400
+          and h202 == "" and hc == "" and ": 404 " in hc404
+          and ": 404 " in hbad[0] and ": 502 " in hbad[1] and ": 404 " in hbad[2] and (": 400 " in hbad[3] or ": 404 " in hbad[3])
+          and ("POST", "/m/api/internal/queue/q1/cancel", "Bearer shares-test-key") in hub_seen, (h409, h400, h202, hc, hc404, hbad))
+    hprot = [e["what"] for e in call("GET", "/api/protocol")["entries"]]
+    check("Jobs-Hub: Steuern steht im Protokoll (ohne Schlüssel)",
+          "Jobs: «Rendern» bei «Kiosk Hub» gestartet" in hprot and "Jobs: «Busy» bei «Kiosk Hub»: läuft schon" in hprot
+          and "Jobs: Takt «Rendern» bei «Kiosk Hub»: Takt: 15 bis 1440 Minuten" in hprot
+          and "Jobs: Auftrag «Poster» bei «Mosaik» abgebrochen" in hprot
+          and not any("hk_" in w or "shares-test-key" in w for w in hprot), hprot[:8])
+    # --- Job Monitor (Konzept Jobs-Hub 9.8): Pausieren, Wiederholen, Verlauf, Probleme, Schalter, Nur-Lese-Ansicht, Tagesbericht ---
+    mp = call("POST", "/api/jobs/report/at", {"at": "6:30"})
+    mp2 = call("POST", "/api/jobs/history/pause", {"paused": True})
+    mph = next(x for x in mp2["jobs"] if x["key"] == "history")
+    mpb = call_err("POST", "/api/jobs/activate/pause", {"paused": True})
+    call("POST", "/api/jobs/history/pause", {"paused": False})
+    mhp = call("POST", "/api/hub/mosaik/jobs/render/pause", {"paused": True})
+    mhr = call("POST", "/api/hub/mosaik/queue/r1/retry")
+    mprot = [e["what"] for e in call("GET", "/api/protocol")["entries"]]
+    check("Job Monitor: eigene Jobs pausieren und Uhrzeit (Protokoll mit Benutzer), Marke pausieren und Auftrag wiederholen über den Hub",
+          next(x for x in mp["jobs"] if x["key"] == "report")["at"] == "06:30" and mph["paused"] and mph["paused_by"]
+          and ": 400 " in mpb and mhp == {"key": "render", "paused": True} and mhr == {"id": "q3"}
+          and ("POST", "/m/api/internal/jobs/render/pause", "Bearer shares-test-key") in hub_seen
+          and ("POST", "/m/api/internal/queue/r1/retry", "Bearer shares-test-key") in hub_seen
+          and "Jobs: Job ‹Verlauf sammeln› pausiert" in mprot and "Jobs: Job ‹Verlauf sammeln› fortgesetzt" in mprot
+          and "Jobs: Job ‹Tagesbericht› Uhrzeit 06:30" in mprot and "Jobs: «Rendern» bei «Mosaik» pausiert" in mprot
+          and "Jobs: Auftrag «Alt» bei «Mosaik» neu gestartet" in mprot, (mp2, mpb, mhp, mhr, mprot[:6]))
+    _mn = len(call("GET", "/api/jobs/runs?job=history")["runs"])
+    call("POST", "/api/jobs/history/run", {})
+    for _ in range(60):
+        _mr = call("GET", "/api/jobs/runs?job=history")["runs"]
+        if len(_mr) > _mn: break
+        time.sleep(0.5)
+    _mrows = [json.loads(l) for l in open(os.path.join(data, "hub-runs.jsonl"), encoding="utf-8")] if os.path.exists(os.path.join(data, "hub-runs.jsonl")) else []
+    _mcfg = json.load(open(os.path.join(data, "monitor.json"), encoding="utf-8")) if os.path.exists(os.path.join(data, "monitor.json")) else {}
+    check("Job Monitor: «Verlauf sammeln» holt Läufe aller Quellen (since) und fertige Aufträge in hub-runs.jsonl, Stand in monitor.json",
+          len(_mr) > _mn and any(r["src"] == hsrc and r["job"] == "render" for r in _mrows)
+          and any(r["src"] == "mosaik" and r.get("kind") == "auftrag" and r["id"] == "r1" and r["state"] == "failed" for r in _mrows)
+          and any(r["src"] == "smart" for r in _mrows) and hsrc in _mcfg.get("cursor", {}) and "mosaik" in _mcfg.get("cursor", {})
+          and any(p.startswith("/m/api/internal/jobs/runs?") for _, p, _ in hub_seen), (_mr[:1], _mrows[:3], _mcfg.get("cursor")))
+    mon = call("GET", "/api/monitor")
+    mprob = {(p["src"], p["what"]) for p in mon["problems"]}
+    check("Job Monitor: GET /api/monitor mit Problemen (Fehler, Auftrag fehlgeschlagen, nicht erreichbar), Kennzahlen, Info, ohne Schlüssel",
+          ("mosaik", "error") in mprob and ("mosaik", "order") in mprob and ("reels", "unreachable") in mprob
+          and set(mon["metrics"]) == {"7", "30"} and mon["settings"] == {"down_kiosk": True, "down_brand": False, "hang": False, "late": False, "report": True}
+          and mon["view"]["on"] is False and mon["report"]["at"] == "06:30"
+          and {"mosaik", hsrc} <= {a["src"] for a in mon["about"]} and all("restart" not in a for a in mon["about"])
+          and hk["key"] not in json.dumps(mon) and "shares-test-key" not in json.dumps(mon), (mprob, mon.get("summary")))
+    msw = call("PUT", "/api/monitor/settings", {"hang": True})
+    msb = call_err("PUT", "/api/monitor/settings", {"bogus": True})
+    call("PUT", "/api/monitor/settings", {"hang": False})
+    check("Job Monitor: Schalter speichern, Unbekanntes 400, Protokoll",
+          msw["hang"] is True and ": 400 " in msb and "Job Monitor: Meldung «Job hängt» eingeschaltet" in [e["what"] for e in call("GET", "/api/protocol")["entries"]], (msw, msb))
+    def _mview(path, hdr=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers=hdr or {})) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    mv0 = _mview("/monitor/view/abc/data")
+    mvc = call("POST", "/api/monitor/view")
+    _mvp = mvc["path"]
+    mv1 = _mview(_mvp + "/data")
+    mvx = _mview(_mvp + "/data", {"X-Forwarded-For": "8.8.8.8"})
+    mvs = call("GET", "/api/monitor/view")
+    mvprot = json.dumps(call("GET", "/api/protocol")["entries"])
+    call("DELETE", "/api/monitor/view")
+    mv2 = _mview(_mvp + "/data")
+    _mvj = json.dumps(mv1[1])
+    check("Job Monitor: Nur-Lese-Ansicht mit Token nur einmal, nur LAN ohne Proxy, anonymisiert (Kiosk-Name, Titel, Fehlertext weg), ausschalten",
+          mv0[0] == 404 and _mvp.startswith("/monitor/view/") and mv1[0] == 200 and mvx[0] == 404 and mv2[0] == 404
+          and "Collage-Kiosk 1" in _mvj and "Kiosk Hub" not in _mvj and "Speicher voll" not in _mvj and "Alt" not in _mvj
+          and any(p["text"] == "Auftrag fehlgeschlagen" for p in mv1[1]["problems"]) and "actions" not in _mvj
+          and "path" not in mvs and mvs["on"] is True and _mvp.split("/")[-1] not in mvprot and _mvp.split("/")[-1] not in json.dumps(call("GET", "/api/monitor"))
+          and "Job Monitor: Nur-Lese-Ansicht eingeschaltet" in mvprot, (mv0[0], mv1[0], mvx[0], mv2[0], _mvj[:300]))
+    _mnt = []
+    class _MNtfy(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            _mnt.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+    _mns = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MNtfy); threading.Thread(target=_mns.serve_forever, daemon=True).start()
+    call("POST", "/api/jobs/ntfy", {"url": f"http://127.0.0.1:{_mns.server_address[1]}/smart-mon"})
+    _rn = len(call("GET", "/api/jobs/runs?job=report")["runs"])
+    call("POST", "/api/jobs/report/run", {})
+    for _ in range(60):
+        _rr = call("GET", "/api/jobs/runs?job=report")["runs"]
+        if len(_rr) > _rn: break
+        time.sleep(0.5)
+    call("POST", "/api/jobs/ntfy", {"url": ""}); _mns.shutdown()
+    _mb = next((m for m in _mnt if m.get("topic") == "smart-mon"), {})
+    check("Job Monitor: Tagesbericht mit Problemen an ntfy, Klick öffnet /monitor, Zeilen «Quelle · Job: Befund»",
+          len(_rr) > _rn and _mb.get("title", "").startswith("Smart Albums: ") and "in den letzten 24 h" in _mb.get("title", "")
+          and _mb.get("click") == f"http://127.0.0.1:{PORT}/monitor" and "Mosaik · Rendern: Fehler" in _mb.get("message", "")
+          and "Mosaik: Auftrag fehlgeschlagen: Alt" in _mb.get("message", "") and _mb.get("priority") == 4, (_rr[:1], _mb))
+    # --- Kioske in der Statistik (1.0.168, Entscheid 146): eigener Eintrag nach seiner Marke, Daten aus /api/internal/stats ---
+    hk2 = call("POST", "/api/kiosks", {"name": "Kiosk Weg", "type": "puzzle", "url": f"http://127.0.0.1:{free_port()}"})
+    ks = call("GET", "/api/stats")
+    ksb = {b["key"]: b for b in ks["brands"]}
+    ksrc2 = f"kiosk_{hk2['kiosk']['id']}"
+    kl1 = next((l for l in ks["links"] if l["id"] == f"{hsrc}:kw1"), {})  # Collage-Kiosk: «links» ohne id und Adresse (1.0.172)
+    kl2 = next((l for l in ks["links"] if l["id"] == f"{hsrc}:ks2"), {})  # Puzzle-Kiosk: «links» mit id
+    check("Statistik Kioske: Eintrag nach seiner Marke mit Typ und Name, Werke, Speicher, Links mit Tageswerten, Unerreichbares ausgegraut",
+          [b["key"] for b in ks["brands"]] == ["smart", "mosaik", hsrc, "reels", ksrc2, "zip", "upload"]
+          and {k: v for k, v in ksb[hsrc].items() if k != "at"} == {"key": hsrc, "label": "Kiosk Hub", "kiosk": True, "type": "collage", "ok": True, "works": True, "storage": True,
+                            "downloads": False, "paused": False, "stale": False}
+          and ksb[ksrc2]["ok"] is False and ksb[ksrc2]["kiosk"] and ksb[ksrc2]["type"] == "puzzle" and ksb[ksrc2]["label"] == "Kiosk Weg"
+          and ks["storage"][hsrc] == {"bytes": 2048, "files": 3, "measured": "2026-12-03T05:00:00Z"}
+          and [w["id"] for w in ks["works"] if w["brand"] == hsrc] == ["kw1"]
+          and kl1.get("brand") == hsrc and kl1.get("viewDays") == {_vd_today: 5} and kl1.get("likeDays") == {_vd_today: 1} and kl1.get("work") == "kw1"
+          and kl2.get("active") is False and kl2.get("views") == 2 and kl2.get("title") == "Puzzle-Art"
+          and len([l for l in ks["links"] if l["brand"] == hsrc]) == 2
+          and ("GET", "/k/api/internal/stats", f"Bearer {hk['key']}") in hub_seen
+          and hk["key"] not in json.dumps(ks) and hk2["key"] not in json.dumps(ks), ks["brands"])
+    kll = call("GET", "/api/links")
+    kk = [l for l in kll["links"] if l.get("sourceKey") == hsrc]
+    check("Geteilte Links 1.0.172: Kiosk-Links nur zum Ansehen (ohne Adresse, keine Aktionen), Kiosk als Quelle, Unerreichbares ausgegraut",
+          sorted(l["id"] for l in kk) == [f"{hsrc}:ks2", f"{hsrc}:kw1"] and all(l["url"] == "" and l["actions"] == [] and l["kiosk"] for l in kk)
+          and {k: v for k, v in kll["sources"][hsrc].items() if k != "at"} == {"label": "Kiosk Hub", "ok": True, "kiosk": True, "type": "collage", "paused": False, "stale": False}
+          and kll["sources"][ksrc2]["ok"] is False and hk["key"] not in json.dumps(kll)
+          and "v.kiosk" in _ui and "Der Kiosk gibt die Adresse nicht heraus" in _ui, (kk, kll.get("sources")))
+    call("DELETE", f"/api/kiosks/{hk2['kiosk']['id']}")
+    call("PUT", f"/api/kiosks/{hkid}", {"paused": True})
+    n_h = len(hub_seen)
+    ksp = call("GET", "/api/stats")
+    kspb = {b["key"]: b for b in ksp["brands"]}
+    hkd = call("GET", f"/api/kiosks/{hkid}")
+    check("Statistik Kioske 1.0.169: pausierter Kiosk behält seine letzten Zahlen, wird aber nicht abgerufen; Detail mit Kurzstatistik",
+          kspb[hsrc]["paused"] is True and kspb[hsrc]["ok"] and [w["id"] for w in ksp["works"] if w["brand"] == hsrc] == ["kw1"]
+          and ksp["storage"][hsrc]["bytes"] == 2048 and any(l["id"] == f"{hsrc}:kw1" for l in ksp["links"])
+          and not any(p.startswith("/k/") for _, p, _ in hub_seen[n_h:])
+          and hkd["stats"] == {"works": 1, "links": 2, "views": 7, "bytes": 2048, "at": hkd["stats"]["at"]} and hkd["stats"]["at"]
+          and hkd["jobs"] is None, (kspb.get(hsrc), hkd.get("stats")))
+    call("PUT", f"/api/kiosks/{hkid}", {"paused": False})
+    _ev_seen = []
+    class _EvSrc(_KBH):  # Events (Entscheid 163): nur Protokoll, Gäste als «Gast»
+        def log_message(self, *a): pass
+        def do_GET(self):
+            _ev_seen.append((self.path, self.headers.get("Authorization")))
+            ok = self.headers.get("Authorization") == "Bearer shares-test-key" and self.path.startswith("/api/internal/protocol?n=")
+            b = json.dumps({"api": 1, "brand": "events", "entries": [{"when": "2099-01-02T08:00:00Z", "who": "Gast", "what": "Event «Fest»: Zusage"}]}
+                           if ok else {"error": "unauthorized"}).encode()
+            self.send_response(200 if ok else 401); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+    evsrv = _KTS(("127.0.0.1", EVP), _EvSrc); _kth.Thread(target=evsrv.serve_forever, daemon=True).start()
+    pa = call("GET", "/api/protocol/all")
+    evsrv.shutdown(); evsrv.server_close()
+    pas = {x["src"]: x for x in pa["sources"]}
+    pev = [e for e in pa["entries"] if e["src"] == "events"]
+    _pord = [x["src"] for x in pa["sources"]]
+    check("Protokoll 1.0.175: Events als Quelle (EVENTS_INTERNAL_URL, SMART_HUB_API_KEY), nach Mosaik in den Chips (Entscheid 175), Gast bleibt «Gast»",
+          {k: v for k, v in pas["events"].items() if k != "at"} == {"src": "events", "label": "Event Tesserae", "brand": "events", "kiosk": False, "ok": True, "code": 200, "stale": False}
+          and _pord.index("events") == _pord.index("mosaik") + 1
+          and [(e["who"], e["what"]) for e in pev] == [("Gast", "Event «Fest»: Zusage")] and pa["entries"][0]["src"] == "events"
+          and _ev_seen == [("/api/internal/protocol?n=500", "Bearer shares-test-key")], (_pord, pas.get("events"), pev, _ev_seen))
+    pa["entries"] = [e for e in pa["entries"] if e["src"] != "events"]
+    pak = [e for e in pa["entries"] if e["src"] == hsrc]
+    check("Protokoll 1.0.172: alle Marken und Kioske an einem Ort, neueste zuerst, Smart direkt, 404 = noch kein Protokoll, ohne Schlüssel",
+          pa["entries"][0]["what"] == "Werk «Fest» erstellt" and pa["entries"][0]["level"] == "warn" and "geheim" not in pa["entries"][0]
+          and pa["entries"][-1]["what"] == "Aufräumen: 2 Werke gelöscht" and pa["entries"][-1]["who"] == "System"
+          and len(pak) == 2 and any(e["src"] == "smart" for e in pa["entries"])
+          and pas["smart"]["ok"] and pas[hsrc]["ok"] and pas[hsrc]["kiosk"] and pas[hsrc]["brand"] == "collage"
+          and pas["mosaik"]["ok"] is False and pas["mosaik"]["code"] == 404
+          and ("GET", "/k/api/internal/protocol?n=500", f"Bearer {hk['key']}") in hub_seen
+          and hk["key"] not in json.dumps(pa) and "shares-test-key" not in json.dumps(pa)
+          and "function logChips(" in _ui and "/api/protocol/all" in _ui and 'id="logChips"' in _ui
+          and all(f'"{k}":' in _en for k in ("Liefert noch kein Protokoll", "Kein Schlüssel", "Schlüssel abgelehnt", "Quelle"))
+          and "x.code===401||x.code===403?'Schlüssel abgelehnt'" in _ui, (pa["sources"], pak))
+    check("Job-Details 1.0.172: letzte 5 Läufe mit Status im Panel (Smart und fremde Quellen), neu geholt bei neuem Lauf, EN",
+          "function jbLast(" in _ui and "function jbLastLoad(" in _ui and "jbLast('',x)" in _ui and "jbLast(s.src,x)" in _ui
+          and "n=5&job=" in _ui and ".jbLast{" in _ui and all(f'"{k}":' in _en for k in ("Letzte Läufe", "Erfolgreich", "Mit Fehler")))
+    check("Statistik Kioske UI: Schraffur 135° für Kioske in Punkten, Balken, Legende und Chips, Farbe der Typ-Marke",
+          "const stKio=" in _ui and "repeating-linear-gradient(135deg" in _ui and "function stHatch(" in _ui and ".stDot.k{" in _ui)
+    call("DELETE", f"/api/kiosks/{hkid}")
+    hj3 = call("GET", "/api/hub/jobs")
+    check("Jobs-Hub: entfernter Kiosk verschwindet sofort, auch aus dem Statistik-Zwischenspeicher",
+          hsrc not in [s["src"] for s in hj3["sources"]] and hsrc not in open(os.path.join(data, "kiosk_stats.json"), encoding="utf-8").read(),
+          [s["src"] for s in hj3["sources"]])
+    os.remove(fam_file); hsrv.shutdown()
+    check("Jobs-Hub UI: Chips, Gruppen, Aufträge mit Abbrechen, Kachel nur Fehler/überfällig, «Im Rückstand» orange, EN",
+          "function hubLoad(" in _ui and "function hubCancel(" in _ui and 'id="jbChips"' in _ui and "behind:['warn','Im Rückstand']" in _ui
+          and ".jbSt.warn{" in _ui and "/api/hub/jobs" in _ui
+          and all(f'"{k}":' in _en for k in ("Aufträge", "Auftrag abbrechen", "Weiterlaufen lassen", "läuft schon", "nicht abbrechbar",
+                                              "Gerade nicht erreichbar", "Jobs mit Fehler – ansehen")))
+    _rows = [_ui.index(f'data-v="{v}"') for v in ("einstellungen", "statistik", "jobs", "kioske", "protokoll", "about")]
+    check("Administration 1.0.178 (O11): eine Box statt sechs, Blade mit Zeilen in fester Reihenfolge, alte Adressen, EN",
+          'id="box_admin"' in _ui and 'id="admPanel"' in _ui and _rows == sorted(_rows)
+          and all(f'id="box_{b}"' not in _ui for b in ("einstellungen", "stats", "jobs", "kioske", "protokoll", "about"))
+          and "function admSum(" in _ui and "function admShow(" in _ui and "function vpClose(" in _ui
+          and "Keine Probleme · " in _ui and 'class="admIntro"' in _ui and "'#admin'" in _ui
+          and all(f'"{k}":' in _en for k in ("Administration öffnen", "Keine Probleme ·", "{0} Probleme", "Key-Rechte"))
+          and "'<span>Keine Probleme</span>'" in _ui and "alle in Ordnung')" not in _ui
+          and "if(lang==='en')stBody.firstChild.textContent='Loading…'" in _ui
+          and all(f'"{k}":' in _en for k in ("Keine Probleme", "Verlauf sammeln", "Tagesbericht")))
+    check("Administration 1.0.179: Job-Monitor aus hp-jobs mit allen Quellen, Warnsignal auf der Box, EN",
+          '<script src="/hp-jobs.js?v={{VERSION}}">' in _ui and '<link rel="stylesheet" href="/hp-jobs.css?v={{VERSION}}">' in _ui
+          and 'id="jobsRow"' in _ui and 'id="jobsPane"' in _ui and "async function hpjInit(" in _ui and "hpJobs.create(" in _ui
+          and "'/api/hub/'+encodeURIComponent(s.src)+'/jobs'" in _ui and "HPJ.summary()" in _ui
+          and '⚠ Warnung</span>' in _ui
+          and all(f'"{k}":' in _en for k in ("⚠ Warnung", "Verwalten")))
+    check("Kioske UI 1.0.169: eigener Kasten mit Zahl und Hinweis, Liste mit Status und letztem Zugriff, Neuer Kiosk, Leerzustand, Detail, EN",
+          'data-v="kioske"' in _ui and 'id="sumKio"' in _ui and "kioske:['kioskV','tKio','Kioske']" in _ui and 'id="setKiosk"' not in _ui
+          and "KB=Blades('kioske')" in _ui and "function kioskPause(" in _ui and "function kioskBox(" in _ui and "HMKIO" in _ui
+          and "Kiosk-Admin öffnen" in _ui and "view('jobs',1)" in _ui and "view('statistik',1)" in _ui
+          and all(f'"{k}":' in _en for k in ("+ Neuer Kiosk", "Noch keine Kioske registriert.", "pausiert", "Letzter Zugriff", "Kiosk-Admin öffnen",
+                                              "Pausieren", "Fortsetzen", "Admin-Adresse", "Kiosk nicht erreichbar – ansehen", "Erzeugt am",
+                                              "Registriert am", "Schlüssel zuletzt neu erzeugt", "Letzter Fehler", "Kiosk-Version", "Verlauf",
+                                              "Stammdaten", "Verbindung", "Schlüssel", "Statistik ansehen", "Jobs ansehen")))
+    # --- ZIP-Downloads (1.0.183): erstellen, Passwort, Download mit Range, löschen -> 404 und Datei weg ----------
+    zids = ["a11", "a12", "a17", "a42"]  # a17: Film, a42: Tag «nicht-öffentlich» (falls gesetzt)
+    zc = call("POST", "/api/zip/check", {"ids": zids})
+    check("ZIP: Vorab-Check mit Anzahl, Schätzung und Passwort-Vorschlag",
+          zc["count"] + zc["private"] == 4 and zc["estimate"] == 1000 * zc["count"] and re.fullmatch(r"[A-Z][a-z]{3}-[A-Z][a-z]{3}-\d\d", zc["password"])
+          and not zc["error"], zc)
+    check("ZIP: Passwort zu kurz abgelehnt", "400" in call_err("POST", "/api/zip", {"ids": zids, "password": "kurz"}))
+    check("ZIP: Ablauf nur 1/7/30", "400" in call_err("POST", "/api/zip", {"ids": zids, "password": "geheim-123", "days": 3}))
+    zr = call("POST", "/api/zip", {"ids": zids, "title": "Ferien Tessin", "password": "geheim-123", "days": 7})
+    ztok = zr["zip"]["token"]
+    check("ZIP: Link unter SHARE_URL/og/zip/<32 Zeichen>, gültig bis 23:59:59 Lokalzeit in 7 Tagen",
+          zr["url"] == "https://links.example.test/og/zip/" + ztok and len(ztok) == 32 and zr["zip"]["days"] == 7
+          and zr["zip"]["expires"] == datetime_end(zr["zip"]["day"]), zr)
+    for _ in range(80):
+        zl = call("GET", "/api/zip")
+        zrow = next(x for x in zl["zips"] if x["id"] == zr["zip"]["id"])
+        if zrow["status"] in ("ready", "error"):
+            break
+        time.sleep(0.1)
+    check("ZIP: gebaut, in der Liste mit Grösse, ohne Hash", zrow["status"] == "ready" and zrow["size"] > 0 and "pwHash" not in zrow
+          and zrow["pw"] == "geheim-123" and zl["usage"]["count"] >= 1, zrow)
+
+    def zget(path, cookie="", hdr=None, data=None):
+        rq = urllib.request.Request(f"http://127.0.0.1:{LPORT}{path}", data=data,
+                                    headers=dict(hdr or {}, **{"X-Real-IP": "10.77.0.1", "Cookie": cookie}))
+        try:
+            with urllib.request.build_opener(NoRedir).open(rq) as r: return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e: return e.code, e.read(), e.headers
+    st, zb, _ = zget(f"/og/zip/{ztok}")
+    check("ZIP-Link: Seite mit Titel und Passwortfeld, kein Download-Knopf", st == 200 and b"Ferien Tessin" in zb
+          and b'type="password"' in zb and b"/dl" not in zb, st)
+    zg = zget("/og/zip/" + "x" * 32)
+    check("ZIP-Seiten (GD 1.0.188): Karte mit Kleinzeile der Marke, ohne </head> (kein NPM-Umami), CSP mit eigener script-src",
+          b'<p class="brand">Immich Smart Albums</p>' in zb and b"</head>" not in zb and b"</head>" not in zg[1]
+          and zg[0] == 404 and b"<main>" in zg[1] and "form-action 'self'" in zg[2].get("Content-Security-Policy", ""), zg[2].get("Content-Security-Policy"))
+    check("ZIP-Link: Download ohne Passwort -> zurück zur Seite", zget(f"/og/zip/{ztok}/dl")[0] == 303)
+    check("ZIP-Link: falsches Passwort 401", zget(f"/og/zip/{ztok}", data=b"pw=falsch")[0] == 401)
+    st, _, zh = zget(f"/og/zip/{ztok}", data=b"pw=geheim-123")
+    zck = (zh.get("Set-Cookie") or "").split(";")[0]
+    check("ZIP-Link: richtiges Passwort -> Cookie 1 h nur für diesen Pfad, Seite «Download startet»", st == 303 and zck
+          and zh.get("Location", "").endswith(f"/og/zip/{ztok}/start")
+          and f"Path=/og/zip/{ztok}" in zh["Set-Cookie"] and "Max-Age=3600" in zh["Set-Cookie"], zh.get("Set-Cookie"))
+    zs, zs0 = zget(f"/og/zip/{ztok}/start", zck), zget(f"/og/zip/{ztok}/start")
+    check("ZIP-Link (Roger 1.0.202): /start startet den Download von selbst (meta refresh) und zeigt den Link, ohne Cookie zurück",
+          zs[0] == 200 and f'<meta http-equiv="refresh" content="1;url=/og/zip/{ztok}/dl">'.encode() in zs[1]
+          and b"Der Download startet automatisch." in zs[1] and f'href="/og/zip/{ztok}/dl"'.encode() in zs[1]
+          and b"</head>" not in zs[1] and b'data-path="/link/zip"' in zs[1] and zs0[0] == 303, zs[1][-400:])
+    st, zb, zh = zget(f"/og/zip/{ztok}/dl", zck)
+    zf = zipfile.ZipFile(io.BytesIO(zb)) if st == 200 else None
+    znames = zf.namelist() if zf else []
+    check("ZIP-Link: Download, neutrale Namen Datum_Nummer, Originale, Film dabei",
+          st == 200 and zh["Content-Type"] == "application/zip" and 'filename="Ferien Tessin.zip"' in zh["Content-Disposition"]
+          and len(znames) == zc["count"] and all(re.fullmatch(r"\d{4}-\d\d-\d\d_\d{4}\.jpg", n) for n in znames)
+          and [n[-8:] for n in znames] == [f"{i:04d}.jpg" for i in range(1, len(znames) + 1)]
+          and sorted(zf.read(n) for n in znames)[0].startswith(b"ORIGa"), (st, znames))
+    st, zpart, zh = zget(f"/og/zip/{ztok}/dl", zck, {"Range": "bytes=10-"})
+    check("ZIP-Link: Range 206 ab Byte 10", st == 206 and zpart == zb[10:] and zh["Content-Range"] == f"bytes 10-{len(zb) - 1}/{len(zb)}", st)
+    check("ZIP-Link: Range ausserhalb 416", zget(f"/og/zip/{ztok}/dl", zck, {"Range": f"bytes={len(zb) + 5}-"})[0] == 416)
+    zrow = next(x for x in call("GET", "/api/zip")["zips"] if x["id"] == zr["zip"]["id"])
+    check("ZIP: nur ganze Downloads gezählt (Fortsetzung mit Range nicht)", zrow["downloads"] == 1, zrow["downloads"])
+    zx = call("PUT", f"/api/zip/{zr['zip']['id']}", {"extend": 30})["zip"]
+    check("ZIP: um 30 Tage verlängert", zx["days"] == 37, zx["days"])
+    zid0 = zr["zip"]["id"]
+    zlk = next((x for x in call("GET", "/api/links")["links"] if x["id"] == "zip:" + zid0), None)
+    check("ZIP in Geteilte Links (1.0.203): Zeile Quelle «ZIP-Download», Schlüssel zip, ohne Link-Aktionen",
+          zlk and zlk["type"] == "ZIP" and zlk["sourceKey"] == "zip" and zlk["source"] == "ZIP-Download" and zlk["actions"] == []
+          and zlk["url"].endswith("/og/zip/" + ztok) and zlk["password"] and zlk["views"] == 1 and zlk["days"] == 37, zlk)
+    check("ZIP: Passwort zu kurz beim Ändern 400", "400" in call_err("PUT", f"/api/zip/{zid0}", {"password": "kurz"}))
+    zpw = call("PUT", f"/api/zip/{zid0}", {"password": "neu-geheim-9"})["zip"]
+    check("ZIP: Passwort geändert, alte Freischaltung gilt nicht mehr, altes Passwort 401, neues 303",
+          zpw["pw"] == "neu-geheim-9" and zget(f"/og/zip/{ztok}/dl", zck)[0] == 303
+          and zget(f"/og/zip/{ztok}", data=b"pw=geheim-123")[0] == 401, zpw.get("pw"))
+    st, _, zh = zget(f"/og/zip/{ztok}", data=b"pw=neu-geheim-9")
+    zck = (zh.get("Set-Cookie") or "").split(";")[0]
+    zoff = call("PUT", f"/api/zip/{zid0}", {"off": True})["zip"]
+    zo = zget(f"/og/zip/{ztok}", zck)
+    check("ZIP: deaktiviert -> Seite «zurzeit nicht aktiv» 403, auch /dl mit Cookie, zweimal deaktivieren 400",
+          st == 303 and zoff["off"] and zoff["offSince"] and zo[0] == 403 and "nicht aktiv".encode() in zo[1]
+          and zget(f"/og/zip/{ztok}/dl", zck)[0] == 403 and "400" in call_err("PUT", f"/api/zip/{zid0}", {"off": True}), zo[0])
+    zlk = next(x for x in call("GET", "/api/links")["links"] if x["id"] == "zip:" + zid0)
+    zbo = call("POST", "/api/links/bulk", {"ids": ["zip:" + zid0], "action": "on", "days": 30})
+    check("ZIP: in Geteilte Links deaktiviert, Mehrfachaktion «Aktivieren» gibt frei, Download wieder da",
+          zlk["off"] and zbo["changed"] == 1 and not next(x for x in call("GET", "/api/zip")["zips"] if x["id"] == zid0)["off"]
+          and zget(f"/og/zip/{ztok}/dl", zck)[0] == 200, zbo)
+    sz = call("GET", "/api/stats")
+    szl = next((x for x in sz["links"] if x["id"] == "zip:" + zid0), None)
+    szw = next((x for x in sz["works"] if x["brand"] == "zip" and x["id"] == zid0), None)
+    check("Statistik (1.0.205): Quelle «ZIP-Download» mit Speicher, ZIP als Werk und Downloads pro Tag",
+          any(b["key"] == "zip" and b["label"] == "ZIP-Download" and b["storage"] for b in sz["brands"])
+          and sz["storage"]["zip"]["bytes"] == sz["zip"]["bytes"] and szw and szw["bytes"] == len(zb)
+          and szl and szl["brand"] == "zip" and szl["downloads"] == 2 and sum(szl["downloadDays"].values()) == 2 and szl["pw"], szl)
+    zp = call("POST", "/api/zip", {"ids": zids, "title": "Vorschau", "password": "geheim-123", "days": 1, "content": "preview", "strip": True})
+    for _ in range(80):
+        zprow = next(x for x in call("GET", "/api/zip")["zips"] if x["id"] == zp["zip"]["id"])
+        if zprow["status"] in ("ready", "error"):
+            break
+        time.sleep(0.1)
+    check("ZIP: Vorschau als .webp, Film übersprungen, Ort bei Nicht-JPEG gezählt",
+          zprow["status"] == "ready" and zprow["skipped"] == 1 and zprow["kept"] == zc["count"] - 1, zprow)
+    zfile = os.path.join(data, "zip", zr["zip"]["id"] + ".zip")
+    check("ZIP: Datei liegt in DATA_DIR/zip", os.path.isfile(zfile))
+    sx = call("GET", "/api/stats")
+    check("Statistik: ZIP-Speicher eigene Zeile, nicht im Smart-Speicher", sx["zip"]["count"] >= 2 and sx["zip"]["bytes"] >= len(zb)
+          and sx["zip"]["totalBytes"] == 100 * 1024 ** 3, sx.get("zip"))
+    call("DELETE", f"/api/zip/{zr['zip']['id']}")
+    st, zb, _ = zget(f"/og/zip/{ztok}/dl", zck)
+    check("ZIP: gelöscht -> 404 «nicht mehr verfügbar», Datei weg", st == 404 and "verfügbar".encode() in zb and not os.path.exists(zfile), st)
+    check("ZIP-Link: unbekannter Token 404", zget("/og/zip/" + "x" * 32)[0] == 404)
+    pl = [x["what"] for x in call("GET", "/api/protocol")["entries"]]
+    check("ZIP: Protokoll erstellt, verlängert, gelöscht", any(w.startswith("ZIP-Download «Ferien Tessin» erstellt: ") for w in pl)
+          and any("«Ferien Tessin» um 30 Tage verlängert" in w for w in pl) and "ZIP-Download «Ferien Tessin» gelöscht" in pl
+          and "ZIP-Download «Ferien Tessin»: Passwort geändert" in pl and "ZIP-Download «Ferien Tessin» deaktiviert" in pl, pl[:8])
+
+    # --- Upload-Bereiche (1.0.x): Gäste laden per Link hoch, nur hochladen, Grenzen, Übernehmen, löschen ----------
+    def uget(path, cookie="", hdr=None, data=None, method=None, ip="10.77.0.21"):
+        rq = urllib.request.Request(f"http://127.0.0.1:{LPORT}{path}", data=data, method=method,
+                                    headers=dict(hdr or {}, **{"X-Real-IP": ip, "Cookie": cookie}))
+        try:
+            with urllib.request.build_opener(NoRedir).open(rq) as r: return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e: return e.code, e.read(), e.headers
+
+    def ujs(tok, what, body, cookie=""):
+        st, b, _ = uget(f"/og/up/{tok}/{what}", cookie, {"Content-Type": "application/json"}, json.dumps(body).encode(), "POST")
+        return st, (json.loads(b) if b[:1] == b"{" else {})
+
+    JPG = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 4
+    ur = call("POST", "/api/uploads", {"title": "Hochzeit Test", "days": 7})
+    utok, uid = ur["upload"]["token"], ur["upload"]["id"]
+    check("Upload: Link unter SHARE_URL/og/up/<Token>, ohne Passwort, Videos erlaubt, 200 MB / 500 Dateien",
+          ur["url"] == "https://links.example.test/og/up/" + utok and len(utok) >= 24 and not ur["upload"]["pw"]
+          and ur["upload"]["video"] and ur["upload"]["maxMB"] == 200 and ur["upload"]["maxFiles"] == 500, ur)
+    st, ub, uh = uget(f"/og/up/{utok}")
+    check("Upload-Seite: Titel, Namensfeld, CSP mit Hash, keine Admin-API", st == 200 and b"Hochzeit Test" in ub
+          and "sha256-" in (uh["Content-Security-Policy"] or "") and b"/api/uploads" not in ub, st)
+    st, us = ujs(utok, "start", {"guest": "Anna", "name": "IMG_1.jpg", "size": len(JPG), "run": "r1"})
+    check("Upload: Start gibt nur eigene ID, Offset und Teilgrösse (keine Asset-ID)",
+          st == 200 and set(us) == {"id", "offset", "chunk", "kind"} and us["offset"] == 0, us)
+    st, b, _ = uget(f"/og/up/{utok}/put/{us['id']}?at=0", "", {"Content-Type": "application/octet-stream"}, JPG, "POST")
+    check("Upload: Teil hochgeladen, fertig", st == 200 and json.loads(b)["done"], b[:200])
+    check("Upload: Name fehlt 400, .exe 415, zu gross 413",
+          ujs(utok, "start", {"guest": "", "name": "a.jpg", "size": 10, "run": "r1"})[0] == 400
+          and ujs(utok, "start", {"guest": "Anna", "name": "a.exe", "size": 10, "run": "r1"})[0] == 415
+          and ujs(utok, "start", {"guest": "Anna", "name": "b.jpg", "size": 201 * 1024 * 1024, "run": "r1"})[0] == 413)
+    st, fk = ujs(utok, "start", {"guest": "Ben", "name": "fake.jpg", "size": 300, "run": "r2"})
+    st2, b, _ = uget(f"/og/up/{utok}/put/{fk['id']}?at=0", "", {"Content-Type": "application/octet-stream"}, b"MZ" + b"x" * 298, "POST")
+    check("Upload: Inhalt passt nicht zur Endung -> 415, nichts abgelegt", st == 200 and st2 == 415, (st, st2, b[:200]))
+    st, ud = ujs(utok, "done", {"guest": "Anna", "run": "r1"})
+    check("Upload: Durchgang fertig", st == 200 and ud == {"ok": True}, ud)
+    check("Upload: Gäste können nichts herunterladen", all(uget(p)[0] == 404 for p in
+          (f"/og/up/{utok}/file/x", f"/og/up/{utok}/zip", f"/og/up/{utok}/thumb/x")))
+    det = call("GET", f"/api/uploads/{uid}")
+    fid = det["items"][0]["id"] if det.get("items") else ""
+    check("Upload Admin: Detail mit Gast, Typ und Grösse", len(det["items"]) == 1 and det["items"][0]["guest"] == "Anna"
+          and det["items"][0]["kind"] == "image" and det["items"][0]["size"] == len(JPG) and not det["items"][0]["taken"], det.get("items"))
+    zrq = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/uploads/{uid}/zip?ids={fid}", headers={"Cookie": f"sa_session={COOKIE}"})
+    with urllib.request.urlopen(zrq) as r: zbytes = r.read()
+    check("Upload Admin: ZIP der gewählten Dateien", zbytes[:2] == b"PK" and JPG in zbytes, zbytes[:20])
+    call("PUT", f"/api/uploads/{uid}", {"video": False})
+    check("Upload: Videos gesperrt -> .mp4 415", ujs(utok, "start", {"guest": "Anna", "name": "v.mp4", "size": 10, "run": "r1"})[0] == 415)
+    tk = call("POST", f"/api/uploads/{uid}/take", {"ids": [fid], "target": "album", "albumName": "Upload Test", "mode": "copy"})
+    for _ in range(100):
+        det = call("GET", f"/api/uploads/{uid}")
+        if not det.get("task"): break
+        time.sleep(0.05)
+    mk = mock()
+    upl = next((k for k, u in mk["uploads"].items() if u.get("deviceAssetId") == f"smart-upload-{fid}"), "")
+    check("Upload übernehmen: als Asset nach Immich, neues Album, Beschreibung «Hochgeladen von Anna», Datei als übernommen",
+          tk["task"]["count"] == 1 and bool(upl) and bool(det["items"][0]["taken"])
+          and any(a["albumName"] == "Upload Test" and upl in a["assets"] for a in mk["albums"])
+          and mk["descriptions"].get(upl) == "Hochgeladen von Anna", (tk, det.get("items"), list(mk["uploads"])[-2:]))
+    lk = [x for x in call("GET", "/api/links")["links"] if x.get("type") == "Upload"]
+    check("Upload: Zeile in Geteilte Links, Quelle «Upload-Bereich»", any(x["id"] == "up:" + uid and x["sourceKey"] == "upload" for x in lk), lk[:2])
+    sb = call("GET", "/api/stats")
+    check("Upload: eigene Marke in der Statistik", any(b.get("key") == "upload" for b in sb.get("brands") or []), [b.get("key") for b in sb.get("brands") or []])
+    pr = call("POST", "/api/uploads", {"title": "Mit Passwort", "days": 1, "password": "geheim-123"})
+    ptok = pr["upload"]["token"]
+    st, pb, _ = uget(f"/og/up/{ptok}")
+    check("Upload mit Passwort: Seite fragt Passwort, Start ohne Cookie 403",
+          st == 200 and b'type="password"' in pb and ujs(ptok, "start", {"guest": "X", "name": "a.jpg", "size": 10, "run": "r"})[0] == 403, st)
+    st, _, ph = uget(f"/og/up/{ptok}", "", {"Content-Type": "application/x-www-form-urlencoded"}, b"pw=geheim-123", "POST")
+    pck = (ph["Set-Cookie"] or "").split(";")[0]
+    check("Upload mit Passwort: richtig -> Cookie, dann Start erlaubt",
+          st == 303 and pck and ujs(ptok, "start", {"guest": "X", "name": "a.jpg", "size": 10, "run": "r"}, pck)[0] == 200, (st, pck))
+    call("DELETE", f"/api/uploads/{pr['upload']['id']}")
+    rm = call("POST", f"/api/uploads/{uid}/remove", {"ids": [fid]})
+    check("Upload Admin: Datei löschen", rm["removed"] == 1 and not call("GET", f"/api/uploads/{uid}")["items"], rm)
+    # Gästevorschau: nur die eigenen Dateien dieses Geräts (Geräteschlüssel im Cookie), nie die anderer Gäste
+    call("PUT", f"/api/uploads/{uid}", {"video": True})
+    dva = (uget(f"/og/up/{utok}")[2]["Set-Cookie"] or "").split(";")[0]
+    dvb = (uget(f"/og/up/{utok}")[2]["Set-Cookie"] or "").split(";")[0]
+    mf = {}
+    for who, ck in (("Anna", dva), ("Ben", dvb)):
+        st, ms = ujs(utok, "start", {"guest": who, "name": f"{who}.jpg", "size": len(JPG), "run": "m1"}, ck)
+        uget(f"/og/up/{utok}/put/{ms['id']}?at=0", ck, {"Content-Type": "application/octet-stream"}, JPG, "POST")
+        mf[who] = json.loads(uget(f"/og/up/{utok}/mine", ck)[1])["items"]
+    check("Gästevorschau: je Gerät nur die eigene Datei, ohne Cookie nichts",
+          dva.startswith("upd") and dva != dvb and len(mf["Anna"]) == 1 and len(mf["Ben"]) == 1 and mf["Anna"][0]["id"] != mf["Ben"][0]["id"]
+          and set(mf["Anna"][0]) == {"id", "kind"} and json.loads(uget(f"/og/up/{utok}/mine")[1])["items"] == [], (dva, dvb, mf))
+    st_own, im, ih = uget(f"/og/up/{utok}/mine/{mf['Anna'][0]['id']}", dva)
+    check("Gästevorschau: eigenes Bild 200, fremdes Bild 404", st_own == 200 and (ih["Content-Type"] or "").startswith("image/")
+          and uget(f"/og/up/{utok}/mine/{mf['Ben'][0]['id']}", dva)[0] == 404
+          and uget(f"/og/up/{utok}/mine/{mf['Anna'][0]['id']}")[0] == 404, st_own)
+    call("DELETE", f"/api/uploads/{uid}")
+    check("Upload: Bereich ganz gelöscht -> Link 404, Ordner weg", uget(f"/og/up/{utok}")[0] == 404
+          and not os.path.exists(os.path.join(data, "upload", uid)) and uid not in {x["id"] for x in call("GET", "/api/uploads")["uploads"]})
+    pl = [x["what"] for x in call("GET", "/api/protocol")["entries"]]
+    check("Upload: Protokoll erstellt, übernommen, gelöscht", any(w.startswith("Upload-Bereich «Hochzeit Test» erstellt") for w in pl)
+          and any("«Hochzeit Test»: 1 von 1 Dateien kopiert" in w for w in pl) and any("«Hochzeit Test» ganz gelöscht" in w for w in pl), pl[:8])
+
     # --- Abmelden und Sperre nach Fehlversuchen ----------------------------------------
     st, _, hd = web("POST", "/logout", cookie=COOKIE, headers={"Host": "smartalbum.example.test"})
     fam_out = next((c for c in hd.get_all("Set-Cookie") or [] if c.startswith("family_session=")), "")

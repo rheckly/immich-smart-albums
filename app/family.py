@@ -23,6 +23,8 @@ selbst mit (Register(..., own_version=...)), ohne HTTP. Ohne Antwort oder ohne F
 Status (Entscheid 65): dieselbe Abfrage sagt auch, ob der Dienst erreichbar ist. Antwortet /health mit 200 und gültigem JSON,
 gilt er als erreichbar, auch ohne Feld "version". view() gibt je Dienst "status": "ok" oder "down"; fehlt das Feld, läuft
 die erste Prüfung noch. Der eigene Dienst ist immer "ok". Kein zusätzlicher HTTP-Aufruf, Timeout und TTL wie oben.
+Gäste-Kiosks (Entscheid 206): Kiosks liest /family-state/kiosks.json ({"version": 1, "kiosks": [{"type", "url"}]}), nur Smart
+Albums schreibt. Pro Typ gilt der erste Eintrag; fehlt die Datei, gibt es keine Hinweise auf andere Kiosks.
 Nur Standardbibliothek, damit die anderen Dienste den Teil 1:1 übernehmen können.
 """
 import hashlib
@@ -46,6 +48,8 @@ CLAIMS = {
     "mosaik": "Photo mosaics from your Immich library",
     "collage": "Photo collages from your Immich library",
     "puzzle": "Photo puzzles from your Immich library",
+    "booklet": "Photo books from your Immich library",
+    "fold-image": "Fold puzzles from your Immich library",
     "timelapse": "Face timelapses from your Immich library",
     "reels": "Short films from your Immich library",
     "smart": "Share your moments",
@@ -291,6 +295,113 @@ class FamilySettings:
         data.update({"version": SETTINGS_VERSION, "openMode": open_mode})
         body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         tmp = os.path.join(self.dir, f"{SETTINGS_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            with os.fdopen(fd, "wb") as f:
+                f.write(body.encode("utf-8"))
+                f.flush()
+                os.fsync(f.fileno())
+                _chmod(f.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        with self._lock:
+            self._cache = None
+        return self.read()
+
+
+# ---------- Gäste-Kiosks (Entscheid 206) ----------
+# Öffentliche Adressen der Gäste-Kiosks (Collage, Puzzle …) für den Werbesatz. Smart Albums schreibt aus seinem Kiosk-Register
+# nur die angehakten Einträge nach STATE_DIR/kiosks.json, ohne Schlüssel: {"version": 1, "kiosks": [{"type", "url"}, …]}.
+# Die Kiosks lesen. Fehlen Datei oder Mount: leere Liste, kein Fehler, kein Hinweis auf andere Marken.
+
+KIOSKS_FILE = "kiosks.json"
+KIOSKS_VERSION = 1
+KIOSK_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+KIOSK_URL_RE = re.compile(r"^https?://[^/\s\"'<>]+(/[^\s\"'<>]*)?$")
+
+
+def _kiosk_rows(rows):
+    """Gültige Einträge [{"type", "url"}] in der gegebenen Reihenfolge; pro Typ nur der erste."""
+    out, seen = [], set()
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        typ, url = r.get("type"), r.get("url")
+        if not (isinstance(typ, str) and KIOSK_TYPE_RE.match(typ) and isinstance(url, str) and KIOSK_URL_RE.match(url.strip())):
+            continue
+        if typ in seen:
+            continue
+        seen.add(typ)
+        out.append({"type": typ, "url": url.strip().rstrip("/")})
+    return out
+
+
+class Kiosks:
+    """Liest und schreibt STATE_DIR/kiosks.json. read() fällt nie. Gelesen wird nur, wenn sich die Datei geändert hat."""
+
+    def __init__(self, state_dir="", log=print):
+        self.dir = state_dir or ""
+        self.path = os.path.join(self.dir, KIOSKS_FILE) if self.dir else ""
+        self.log = log
+        self._lock = threading.Lock()
+        self._cache = None  # (Stempel, Liste)
+        self._broken_warned = False
+
+    @classmethod
+    def from_env(cls, log=print):
+        """FAMILY_KIOSKS_DIR (eigener Ordner nur mit kiosks.json, damit öffentliche Kiosks nicht den ganzen State-Ordner
+        sehen), sonst FAMILY_STATE_DIR, sonst /family-state."""
+        return cls(os.environ.get("FAMILY_KIOSKS_DIR") or os.environ.get("FAMILY_STATE_DIR", "/family-state"), log)
+
+    def read(self):
+        """[{"type", "url"}], pro Typ der erste angehakte Kiosk; [] wenn nichts da ist."""
+        if not self.path:
+            return []
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return []
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self._lock:
+            if self._cache and self._cache[0] == stamp:
+                return [dict(r) for r in self._cache[1]]
+        try:
+            with open(self.path, "rb") as f:
+                data = json.loads(f.read().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            data = None
+        if not isinstance(data, dict) or data.get("version") != KIOSKS_VERSION:
+            if data is not None or os.path.exists(self.path):
+                if not self._broken_warned:
+                    self._broken_warned = True
+                    self.log(f"Gäste-Kiosks: {self.path} ist unlesbar, kein Hinweis auf andere Kiosks")
+            rows = []
+        else:
+            rows = _kiosk_rows(data.get("kiosks"))
+        with self._lock:
+            self._cache = (stamp, rows)
+        return [dict(r) for r in rows]
+
+    def url(self, kiosk_type):
+        """Öffentliche Adresse des ersten Kiosks dieses Typs oder None."""
+        return next((r["url"] for r in self.read() if r["type"] == kiosk_type), None)
+
+    def others(self, own_type):
+        """Die Kiosks der anderen Typen, in der Reihenfolge der Datei."""
+        return [r for r in self.read() if r["type"] != own_type]
+
+    def write(self, rows):
+        """Nur Smart Albums. rows: angehakte Kiosks [{"type", "url"}] in Register-Reihenfolge; schreibt atomar.
+        OSError wenn der Ordner fehlt oder nicht beschreibbar ist. Gibt read() zurück."""
+        if not self.dir or not os.path.isdir(self.dir):
+            raise FileNotFoundError(f"Ordner {self.dir or '(leer)'} fehlt")
+        body = json.dumps({"version": KIOSKS_VERSION, "kiosks": _kiosk_rows(rows)}, separators=(",", ":"), ensure_ascii=False)
+        tmp = os.path.join(self.dir, f"{KIOSKS_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
             with os.fdopen(fd, "wb") as f:

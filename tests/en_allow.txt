@@ -7,48 +7,50 @@
 , {0} ohne E-Mail übersprungen
 1 Album ist
 1 Foto bekommt
+1 Kontakt
 1 Mail
 : zuerst einen Eintrag wählen
+:'Keine neuen Fotos seit dem letzten Mal. Früher abgewählte bleiben abgewählt.'}
 :scope > .boxHead > .paneBtn, :scope > .clBoxHead > .paneBtn
 :scope > .doneRow
+Administration
 Alben sind
 Album ·
 Einträge
-Empfänger deaktivieren
-Empfänger deaktivieren?
-Empfänger endgültig löschen?
+Event Tesserae
 Face timelapses from your Immich library
 Fotos bekommen
-Fotos mit
 Geht an
 Gelöscht werden die Tags in Immich
 Gelöscht wird der Tag in Immich
 Gezählt von
 Immich Smart Albums
 Job
-Jobs
 Kann man hier nicht löschen{0}
 Klick öffnet das Foto in Immich
 Löscht das neue Album wieder (die Fotos bleiben).
 MIT-CMU
 Neues Smart-Album für
-Next page
 Nimmt die eben ergänzten Fotos wieder heraus.
 OK
 Original
 Person -
+Personen deaktivieren?
+Personen endgültig löschen?
+Photo books from your Immich library
 Photo collages from your Immich library
 Photo mosaics from your Immich library
 Photo puzzles from your Immich library
 Pillow
-Previous page
-Seite
 Share your Moments
 Share your moments
 Short films from your Immich library
 Smart Albums
 Smart ·
 Start
+Sync now
+Synchronisieren aus
+Syncing …
 Tage
 Tags gelöscht.
 Tags löschen
@@ -56,11 +58,13 @@ Teilen mit
 Version
 abKv kvW
 abKv kvW lkSet
-alle in Ordnung
+acSt err
+acSt run
 ausgewählt
 boxSum muted
 btnRow bladeActs
 btnRow doneRow
+dpUndo('{0}'))">Rückgängig
 eigene Farbe
 frühere Aufrufe sind
 früherer Aufruf ist
@@ -68,18 +72,23 @@ https://ntfy.example.ch/smart-albums
 https://…
 immichDot dot-
 keine Mail
+keine interne Adresse
 lkDel('{0}'))">Link löschen
 lkRevoke('{0}'))">Link löschen
+ltab dpEdT
 ltab stDays
-läuft
 läuft heute ab
 mit «
 mkSaved err
+muted ctSyN
 muted kvHint
 muted saInfo
 name@example.ch
+nicht erreicht
 noch 1 Tag
+noch kein Hinweis
 paneSection views
+r acMenu
 rcLink(''))">Verknüpfung lösen
 rcLink('{1}'))">Verknüpfen
 rcSaSet(''))">Verknüpfung lösen
@@ -89,13 +98,16 @@ stgOpen(null,{tagId:'{0}',name:'{1}'}))">+ Smart-Tag für diesen Tag
 tgDelDo({0}))">Endgültig löschen
 tgSetColor({0}))">Übernehmen
 tiles stTiles
-von «
+title="Suche mit den gespeicherten Einstellungen öffnen und neue Treffer ins Album legen"
 wird entfernt
 wird gesetzt
 {0} ausgewählt${v?
 {0} gewählt · {1} Treffer{2}
 {0} geöffnet
 «ab» oder
-überfällig
-– links nach Ordner gruppiert (oberster Ordner = Album), als Timeline oder als Kacheln. Für jedes gewählte Album legt die App einen Immich-Link an (), über den die Besucher die Bilder sehen; abgewählte Alben verlieren ihn wieder. Abgleich im Takt unter Jobs und beim Speichern. Fotos mit dem Tag erscheinen nie; aus eigenen Alben (z. B. „Public“) nimmt die App sie heraus, in Ordner-Alben werden sie nur ausgeblendet. Die Beschreibung eines Immich-Albums erscheint beim gleichnamigen Ordner; Orte auf der Karte nur aus Alben mit Häkchen „Orte auf Karte“ (auf ca. 1 km gerundet).
+– links nach Ordner gruppiert (oberster Ordner = Album), als Timeline oder als Kacheln. Für jedes gewählte Album legt die App einen Immich-Link an (), über den die Besucher die Bilder sehen; abgewählte Alben verlieren ihn wieder. Abgleich im Takt unter Jobs und beim Speichern. Fotos mit dem Tag erscheinen nie; aus eigenen Alben (z. B. «Public») nimmt die App sie heraus, in Ordner-Alben werden sie nur ausgeblendet. Die Beschreibung eines Immich-Albums erscheint beim gleichnamigen Ordner; Orte auf der Karte nur aus Alben mit Häkchen «Orte auf Karte» (auf ca. 1 km gerundet).
 – noch kein Abgleich
+Protokoll anzeigen ({0} übernommen${sk?
+fdPk upFdT
+Videos sind gesperrt, darum fehlen sie hier.
+Falträtsel

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ME, BOB = "u-me", "u-bob"
 P = {"anna": "p-anna", "ben": "p-ben", "cara": "p-cara"}
 # asset -> (personen, visibility, trashed)
+UPLOAD_CHECK = {"forbidden": False}
 ASSETS = {f"a{i}": (set(), "timeline", False) for i in range(1, 2501)}
 for i in range(1, 1201): ASSETS[f"a{i}"][0].add(P["anna"])
 for i in range(1001, 1801): ASSETS[f"a{i}"][0].add(P["ben"])
@@ -35,7 +36,28 @@ FOLDERS = ["2024-06 Ferien Tessin", "2023-01 Skiferien", "Familie"]
 PLACES = [("Zürich", "Zürich", "Switzerland"), ("Lugano", "Ticino", "Switzerland"), ("Paris", "Île-de-France", "France"), (None, None, None)]
 ASSET_SET = {}  # von Tests gesetzt: aid -> {"localDateTime", "city", "state", "country", "originalPath"}
 FILTER_KEYS = {"personIds", "albumIds", "tagIds", "trashedAt", "visibility", "originalFileName", "description", "type", "or",
-               "originalPath", "city", "state", "country", "takenAt", "libraryId"}  # andere Felder: 400 wie Immich bei Validierungsfehlern
+               "originalPath", "city", "state", "country", "takenAt", "libraryId",
+               "make", "model", "lensModel", "rating", "isFavorite", "isMotion"}  # andere Felder: 400 wie Immich bei Validierungsfehlern
+# Kamera (1.0.157): Hersteller, Modell, Objektiv aus dem Exif; jedes 4. Paar Fotos ohne Kameradaten (z.B. Scan)
+CAMERAS = [("Sony", "ILCE-7M3", "FE 24-70mm F2.8 GM"), ("Apple", "iPhone 13", "iPhone 13 back camera 5.1mm f/1.6"),
+           ("Sony", "ILCE-6400", "E 18-135mm F3.5-5.6 OSS"), (None, None, None)]
+
+
+def asset_meta(aid):
+    """Kamera, Sterne (0 = keine Bewertung = null), Favorit und Live Photo eines Fotos; ASSET_SET überschreibt."""
+    i = int(aid[1:]) if aid[1:].isdigit() else None  # Uploads und Event-Fotos: keine Kamera, keine Bewertung
+    m = dict(zip(("make", "model", "lensModel"), CAMERAS[(i // 2) % 4 if i else 3]))
+    m.update(rating=(i % 6) or None if i else None, isFavorite=bool(i) and i % 9 == 0, isMotion=bool(i) and i % 10 == 3)
+    m.update({k: v for k, v in ASSET_SET.get(aid, {}).items() if k in m})
+    return m
+
+
+def num_ok(v, f):
+    """NumberFilterNullable: eq/ne/lt/lte/gt/gte; null erfüllt keinen Vergleich."""
+    if "eq" in f and v != f["eq"]: return False
+    if "ne" in f and v == f["ne"]: return False
+    ops = (("gte", float.__ge__), ("gt", float.__gt__), ("lte", float.__le__), ("lt", float.__lt__))
+    return all(op not in f or (v is not None and fn(float(v), float(f[op]))) for op, fn in ops)
 
 
 def asset_place(aid):
@@ -82,6 +104,7 @@ def asset_json(aid, exif):
     i = int(aid[1:]) if aid[1:].isdigit() else 0
     path = f"/upload/library/{aid}.jpg" if i % 10 == 9 else f"/mnt/library/{FOLDERS[i % 3]}/Tag {i % 4}/IMG_{i}.jpg"
     a = {"id": aid, "type": "VIDEO" if i % 10 == 7 else "IMAGE", "originalPath": path, "width": 4000, "height": 3000,
+         "isFavorite": asset_meta(aid)["isFavorite"], "livePhotoVideoId": f"lv-{aid}" if asset_meta(aid)["isMotion"] else None,
          "localDateTime": f"20{20 + i % 5}-{1 + i % 12:02d}-{1 + i % 28:02d}T10:{i % 60:02d}:00.000Z"}
     if "localDateTime" in ASSET_SET.get(aid, {}):
         a["localDateTime"] = ASSET_SET[aid]["localDateTime"]
@@ -89,13 +112,19 @@ def asset_json(aid, exif):
         a["originalPath"] = ASSET_SET[aid]["originalPath"]
     if ASSET_SET.get(aid, {}).get("isOffline"):  # Datei fehlt auf der Platte (1.0.148)
         a["isOffline"] = True
+    for k in ("thumbhash", "checksum", "libraryId"):  # Dubletten (1.0.184): per /debug/asset setzbar
+        if k in ASSET_SET.get(aid, {}):
+            a[k] = ASSET_SET[aid][k]
     if aid in UPLOADS:
         u = UPLOADS[aid]
         a.update(type="VIDEO" if u["filename"].lower().endswith((".mov", ".mp4")) else "IMAGE", localDateTime=u["fileCreatedAt"],
                  originalPath=f"/upload/library/{aid}/{u['filename']}")
     if exif:  # ungerade: hochkant gedreht (Orientierung 6)
         a["exifInfo"] = {"exifImageWidth": 4000, "exifImageHeight": 3000, "orientation": "6" if i % 2 else "1",
-                         "latitude": 46.0123, "longitude": 8.9 + i / 1000}
+                         "latitude": 46.0123, "longitude": 8.9 + i / 1000,
+                         **{k: v for k, v in asset_meta(aid).items() if k in ("make", "model", "lensModel", "rating")}}
+        if "fileSizeInByte" in ASSET_SET.get(aid, {}):  # wie in Immich in exifInfo
+            a["exifInfo"]["fileSizeInByte"] = ASSET_SET[aid]["fileSizeInByte"]
     return a
 
 
@@ -162,6 +191,7 @@ def event_asset(a, exif):
 TAG_DENY = [False]  # True: Key ohne tag.read
 TAG_NO_RENAME = [False]  # True: Immich kennt name bei PUT /tags/{id} nicht
 TAG_PERMS = [["all"]]
+LIST_CALLS = {"albums": 0, "links": 0}  # Aufrufe GET /albums (beide Varianten) und /shared-links (1.0.161)
 TAG_CALLS = []  # (Methode, Tag, Anzahl IDs) pro PUT/DELETE /tags/{id}/assets
 
 
@@ -223,9 +253,10 @@ class H(BaseHTTPRequestHandler):
     def upload(self, raw, q):
         """POST /assets wie in Immich 3.3.5: Slug eines Links mit allowUpload, Pflichtfelder, Duplikat über die Prüfsumme, Foto kommt ins Album."""
         slug = urllib.parse.parse_qs(q).get("slug", [""])[0]
-        l = next((x for x in LINKS.values() if x.get("slug") == slug), None)
-        if not l: return self.out(401, {"message": "Invalid share slug"})
-        if not l.get("allowUpload"): return self.out(401, {"message": "Unauthorized"})
+        l = next((x for x in LINKS.values() if x.get("slug") == slug), None) if slug else None
+        if slug and not l: return self.out(401, {"message": "Invalid share slug"})
+        if not slug and self.headers.get("x-api-key") != "testkey": return self.out(401, {"message": "Invalid API key"})  # Upload-Bereiche: eigener Schlüssel
+        if l and not l.get("allowUpload"): return self.out(401, {"message": "Unauthorized"})
         boundary = re.search(r"boundary=(.+)", self.headers.get("Content-Type") or "")
         if not boundary: return self.out(400, {"message": "multipart erwartet"})
         f, data = {}, None
@@ -243,7 +274,7 @@ class H(BaseHTTPRequestHandler):
             aid = str(uuid.uuid4())
             UPLOADS[aid] = {**f, "filename": f.get("filename") or "x.jpg", "sum": sum_, "data": data, "apiKey": self.headers.get("x-api-key")}
             ASSETS[aid] = (set(), "timeline", False)
-        ALBUMS[l["albumId"]]["assets"].add(aid)
+        if l: ALBUMS[l["albumId"]]["assets"].add(aid)
         self.out(200 if status == "duplicate" else 201, {"id": aid, "status": status})
 
     def go(self, m):
@@ -344,6 +375,13 @@ class H(BaseHTTPRequestHandler):
             if parts[1] not in FACES: return self.out(400, {"message": "Not found or no face.update access"})
             if body["id"] not in NAMES: return self.out(400, {"message": "Not found or no person.read access"})
             FACES[parts[1]][1] = body["id"]; faces_changed(FACES[parts[1]][0]); return self.out(200, {"id": body["id"], "name": NAMES[body["id"]]})
+        if m == "GET" and parts[:1] == ["assets"] and parts[2:] == ["original"]:  # ZIP-Downloads (1.0.183)
+            if parts[1] not in ASSETS: return self.out(400, {"message": "Not found"})
+            b = b"ORIG" + parts[1].encode()
+            self.send_response(200); self.send_header("Content-Type", "image/jpeg"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); return self.wfile.write(b)
+        if m == "POST" and parts == ["download", "info"]:
+            return self.out(200, {"totalSize": 1000 * len(body.get("assetIds") or []), "archives": []})
         if m == "GET" and parts[:1] == ["assets"] and parts[2:] == ["thumbnail"]:
             if parts[1] not in ASSETS: return self.out(400, {"message": "Not found"})
             b = b"WEBP" + parts[1].encode()
@@ -353,6 +391,31 @@ class H(BaseHTTPRequestHandler):
             if parts[1] not in ASSETS: return self.out(400, {"message": "Not found or no asset.read access"})
             return self.out(200, dict(asset_json(parts[1], True), originalFileName=f"IMG_{parts[1]}.jpg", isTrashed=ASSETS[parts[1]][2],
                                       tags=[tag_json(k) for k, x in TAGS.items() if parts[1] in x["assets"]]))
+        if m == "PUT" and parts == ["assets"]:  # Dubletten (1.0.184): mehrere Fotos archivieren oder zurück in die Zeitachse
+            if set(body) - {"ids", "visibility", "isFavorite", "rating", "description"}: return self.out(400, {"message": "property should not exist"})
+            if body.get("visibility") not in (None, "archive", "timeline", "hidden", "locked"): return self.out(400, {"message": "visibility"})
+            for i in body["ids"]:
+                if i in ASSETS and "visibility" in body: ASSETS[i] = (ASSETS[i][0], body["visibility"], ASSETS[i][2])
+            return self.out(204)
+        if m == "DELETE" and parts == ["assets"]:  # in den Papierkorb (force=false) oder endgültig
+            for i in body["ids"]:
+                if i in ASSETS:
+                    if body.get("force"): del ASSETS[i]
+                    else: ASSETS[i] = (ASSETS[i][0], ASSETS[i][1], True)
+            return self.out(204)
+        if m == "POST" and parts == ["assets", "bulk-upload-check"]:  # Dubletten lokaler Ordner (1.0.186)
+            if UPLOAD_CHECK["forbidden"]: return self.out(403, {"message": "Missing permission: asset.upload"})
+            have = {v["checksum"]: k for k, v in ASSET_SET.items() if v.get("checksum")}
+            return self.out(200, {"results": [{"id": x["id"], "action": "reject", "reason": "duplicate", "assetId": have[x["checksum"]],
+                                               "isTrashed": False} if x.get("checksum") in have else {"id": x["id"], "action": "accept"}
+                                              for x in body.get("assets") or []]})
+        if m == "POST" and parts == ["debug", "upload-check"]:
+            UPLOAD_CHECK["forbidden"] = bool(body.get("forbidden")); return self.out(200, {})
+        if m == "POST" and parts == ["trash", "restore", "assets"]:
+            n = 0
+            for i in body["ids"]:
+                if i in ASSETS and ASSETS[i][2]: ASSETS[i] = (ASSETS[i][0], ASSETS[i][1], False); n += 1
+            return self.out(200, {"count": n})
         if m == "PUT" and parts[:1] == ["assets"] and len(parts) == 2:
             DESCRIPTIONS[parts[1]] = body.get("description"); return self.out(200, {"id": parts[1]})
         if m == "GET" and parts == ["server", "version"]: return self.out(200, {"major": 2, "minor": 3, "patch": 1})
@@ -382,19 +445,26 @@ class H(BaseHTTPRequestHandler):
                 place = asset_place(aid)
                 if any(k in f and not cmp_ok(place[k], f[k]) for k in place): continue
                 if "takenAt" in f and not time_ok(taken_utc(aid), f["takenAt"]): continue
+                meta = asset_meta(aid)  # Kamera, Sterne, Favorit, Live Photo (1.0.157)
+                if any(k in f and not cmp_ok(meta[k], f[k]) for k in ("make", "model", "lensModel")): continue
+                if "rating" in f and not num_ok(meta["rating"], f["rating"]): continue
+                if any(k in f and meta[k] != f[k]["eq"] for k in ("isFavorite", "isMotion")): continue
                 res.append(aid)
             page = res[off:off + size]
             nxt = base64.urlsafe_b64encode(json.dumps({"offset": off + size}).encode()).decode().rstrip("=") if off + size < len(res) else None
-            return self.out(200, {"assets": {"items": [dict(asset_json(a, body.get("withExif")), originalFileName=f"IMG_{a}.jpg") for a in page], "nextCursor": nxt, "nextPage": None, "count": len(page), "total": len(page), "facets": []}, "albums": {}})
+            return self.out(200, {"assets": {"items": [dict(asset_json(a, body.get("withExif")), originalFileName=f"IMG_{a}.jpg", visibility=ASSETS[a][1]) for a in page], "nextCursor": nxt, "nextPage": None, "count": len(page), "total": len(page), "facets": []}, "albums": {}})
         if m == "GET" and parts == ["search", "suggestions"]:  # Werte für Auswahlfelder, mit country/state eingrenzbar
             qs = {k: v[0] for k, v in urllib.parse.parse_qs(q).items()}
             if qs.get("type") not in ("country", "state", "city", "camera-make", "camera-model", "camera-lens-model"):
                 return self.out(400, {"message": "type must be one of ..."})
+            if set(qs) - {"type", "country", "state", "make", "model", "lensModel", "includeNull"}:
+                return self.out(400, {"message": "property should not exist"})
+            key = {"camera-make": "make", "camera-model": "model", "camera-lens-model": "lensModel"}.get(qs["type"], qs["type"])
             vals = set()
             for aid, (_, vis, trashed) in ASSETS.items():
-                pl = asset_place(aid)
-                if all(not qs.get(k) or pl[k] == qs[k] for k in ("country", "state")) and pl.get(qs["type"]):
-                    vals.add(pl[qs["type"]])
+                pl = asset_place(aid) | asset_meta(aid)
+                if all(not qs.get(k) or pl[k] == qs[k] for k in ("country", "state", "make", "model")) and pl.get(key):
+                    vals.add(pl[key])
             return self.out(200, sorted(vals))
         if m == "GET" and parts == ["view", "folder", "unique-paths"]:  # Ordneransicht von Immich: alle Ordner mit Fotos
             FOLDER_CALLS[0] += 1
@@ -452,6 +522,7 @@ class H(BaseHTTPRequestHandler):
             aid = urllib.parse.parse_qs(q)["assetId"][0]
             return self.out(200, [album_json(x) for x in ALBUMS.values() if aid in x["assets"] and not x.get("events")])
         if m == "GET" and parts == ["albums"]:
+            LIST_CALLS["albums"] += 1
             return self.out(200, [dict(album_json(x), startDate="2020-05-01T10:00:00.000Z", endDate="2024-06-02T10:00:00.000Z")
                                   if x["assets"] else album_json(x) for x in ALBUMS.values() if not x.get("events")])  # fremde Alben sieht der Schlüssel nicht
         if m == "POST" and parts == ["albums"]:
@@ -493,13 +564,16 @@ class H(BaseHTTPRequestHandler):
                 if m == "DELETE": del a["users"][uid]; return self.out(204)
         # Slug: eindeutig (shared_link_slug_uq); beim Ändern wie in Immich "dto.slug || null"
         slug_taken = lambda s, lid=None: s and any(x.get("slug") == s and x["id"] != lid for x in LINKS.values())
+        def link_json(l):  # wie Immich: Album-Links mit album (ohne Anzahl), Foto-Links (INDIVIDUAL) mit assets
+            if l["albumId"]:
+                return dict(l, type="ALBUM", album=dict(album_json(ALBUMS[l["albumId"]]), assetCount=0))
+            return dict(l, type="INDIVIDUAL", album=None, assets=[dict(asset_json(a, False), originalFileName=f"IMG_{a}.jpg", isTrashed=ASSETS.get(a, (0, 0, True))[2],
+                                                                    duration="0:01:23.456000" if asset_json(a, False)["type"] == "VIDEO" else "0:00:00.00000")
+                                                               for a in l["assetIds"] if a in ASSETS])
         if parts == ["shared-links"] and m == "GET":
+            LIST_CALLS["links"] += 1
             # wie Immich: Album-Links mit album (ohne Anzahl), Foto-Links (INDIVIDUAL) mit assets
-            return self.out(200, [dict(l, type="ALBUM", album=dict(album_json(ALBUMS[l["albumId"]]), assetCount=0)) if l["albumId"] else
-                                  dict(l, type="INDIVIDUAL", album=None, assets=[dict(asset_json(a, False), originalFileName=f"IMG_{a}.jpg", isTrashed=ASSETS.get(a, (0, 0, True))[2],
-                                                                          duration="0:01:23.456000" if asset_json(a, False)["type"] == "VIDEO" else "0:00:00.00000")
-                                                                     for a in l["assetIds"] if a in ASSETS])
-                                  for l in LINKS.values() if (l["albumId"] in ALBUMS and not ALBUMS[l["albumId"]].get("events")) or l.get("assetIds")])
+            return self.out(200, [link_json(l) for l in LINKS.values() if (l["albumId"] in ALBUMS and not ALBUMS[l["albumId"]].get("events")) or l.get("assetIds")])
         if parts == ["shared-links"] and m == "POST":
             if slug_taken(body.get("slug")): return self.out(400, {"message": "Failed to save shared link"})
             if body.get("type") == "INDIVIDUAL" and not body.get("assetIds"): return self.out(400, {"message": "Invalid assetIds"})
@@ -511,6 +585,10 @@ class H(BaseHTTPRequestHandler):
         if parts[:1] == ["shared-links"] and len(parts) == 2:
             l = LINKS.get(parts[1])
             if not l: return self.out(400, {"message": "Shared link not found"})
+            if m == "GET":  # GET /shared-links/<id> (1.0.x: Marken-Speicher führt einzelne Links nach)
+                LIST_CALLS["one"] = LIST_CALLS.get("one", 0) + 1
+                if l["albumId"] and l["albumId"] not in ALBUMS: return self.out(400, {"message": "Shared link not found"})
+                return self.out(200, link_json(l))
             if m == "PATCH":
                 if slug_taken(body.get("slug"), l["id"]): return self.out(400, {"message": "Failed to save shared link"})
                 for k in ("allowDownload", "showMetadata", "password", "expiresAt", "description"):
@@ -546,7 +624,7 @@ class H(BaseHTTPRequestHandler):
         if m == "POST" and parts == ["debug", "event"]:
             EV_STAT["failScan"] = bool(body.get("failScan")); return self.out(204)
         if m == "GET" and parts == ["debug"]:
-            return self.out(200, {"albums": [dict(album_json(a), assets=sorted(a["assets"]), coverSets=a.get("coverSets", 0), owner=next(iter(a["users"]))) for a in ALBUMS.values()], "links": list(LINKS.values()), "media": MEDIA_LOG, "descriptions": DESCRIPTIONS, "albumPuts": ALBUM_PUTS, "libraryIdSearches": LIBRARY_FILTER[1], "folderCalls": FOLDER_CALLS, "tagCalls": TAG_CALLS,
+            return self.out(200, {"albums": [dict(album_json(a), assets=sorted(a["assets"]), coverSets=a.get("coverSets", 0), owner=next(iter(a["users"]))) for a in ALBUMS.values()], "links": list(LINKS.values()), "media": MEDIA_LOG, "descriptions": DESCRIPTIONS, "albumPuts": ALBUM_PUTS, "libraryIdSearches": LIBRARY_FILTER[1], "folderCalls": FOLDER_CALLS, "listCalls": LIST_CALLS, "tagCalls": TAG_CALLS,
                                   "tags": {k: dict(tag_json(k), assets=sorted(x["assets"])) for k, x in TAGS.items()},
                                   "event": {"assets": list(EV.values()), "scans": EV_STAT["scans"], "deleted": EV_STAT["deleted"]},
                                   "uploads": {k: {x: v for x, v in u.items() if x != "data"} for k, u in UPLOADS.items()}})

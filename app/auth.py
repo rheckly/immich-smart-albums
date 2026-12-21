@@ -64,7 +64,7 @@ def totp(secret, step):
 
 def code_step(secret, code, after=-1, now=None):
     """Zeitschritt, zu dem der Code passt (±1 Schritt Toleranz für die Uhr), sonst None.
-    Schritte bis und mit „after“ zählen nicht: jeder Code gilt nur einmal."""
+    Schritte bis und mit «after» zählen nicht: jeder Code gilt nur einmal."""
     code = "".join(c for c in str(code) if c.isdigit())
     if len(code) != 6:
         return None

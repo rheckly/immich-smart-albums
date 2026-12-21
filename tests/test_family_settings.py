@@ -107,7 +107,7 @@ class SettingsTest(unittest.TestCase):
         self.settings.write("tab")
         self.assertEqual(reg.view()["openMode"], "tab")
 
-    @unittest.skipUnless(os.path.exists(SPEC), "spec only in dev repo")  # docs/ fehlt im Public-Repo (NAS-Pfade)
+    @unittest.skipUnless(os.path.exists(SPEC), "spec only in dev repo")  # Spezifikation nur im Dev-Repo, nicht im Public-Stand
     def test_spec_names_the_same_values(self):
         with open(SPEC, encoding="utf-8") as f:
             spec = f.read()

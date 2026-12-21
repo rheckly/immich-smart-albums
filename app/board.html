@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Umami-Board</title>
+<style>
+/* Umami-Board (Smart 1.0.182): Vollbild für den Pi. Kennzahlen, Grafikfarben und Länderliste wie Umami 3.5.
+   Markenfarben nur in der Markentabelle (Entscheid 93). Booklet und Events: Farbvorschlag, entscheidet «Globales Design». Duplicates: Akzentfarbe (GD 14.12.2026). Fold-Image: vorläufig, GD. Neue Marke: ihre Akzentfarbe, keine eigenen Vorschläge. */
+:root{color-scheme:light;--bg:#f9f9f9;--card:#fff;--text:#141414;--muted:#6b6b6b;--line:#e6e6e6;--grid:#ececec;
+  --views:#90c5ff;--visitors:#3080ff;--up:#00a544;--up-bg:#f0fdf4;--dn:#e40014;--dn-bg:#fef2f2;--live:#00c758;--like:#ff5a6e;
+  --b-smart-album:#2a78d6;--b-mosaic:#eb6834;--b-collage:#1baf7a;--b-reel:#eda100;--b-face-timelapse:#e87ba4;--b-puzzle:#008300;--b-booklet:#8a63d2;--b-duplicates:#2f7d76;--b-fold-image:#b8403a;--b-events:#7d8a97}
+:root[data-theme=dark]{color-scheme:dark;--bg:#111214;--card:#1c1d20;--text:#ececec;--muted:#9a9ca1;--line:#2e3034;--grid:#2a2c30;
+  --views:#2f5f9e;--visitors:#54a2ff;--up:#05df72;--up-bg:#0d542b55;--dn:#ff6568;--dn-bg:#82181a55;
+  --b-smart-album:#3987e5;--b-mosaic:#d95926;--b-collage:#199e70;--b-reel:#c98500;--b-face-timelapse:#d55181;--b-puzzle:#0ca30c;--b-booklet:#9b7be0;--b-duplicates:#5fc2b6;--b-fold-image:#e0645c;--b-events:#8d99a6}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:max(12px,1.6vh)/1.35 Inter,system-ui,"Segoe UI",sans-serif;overflow:hidden}
+.board{height:100vh;display:grid;grid-template-columns:1.05fr 1.6fr 1.15fr;grid-template-rows:auto auto 1fr 1fr auto;gap:1.4vh;padding:1.6vh 1.6vh .8vh}
+header{grid-column:1/-1;display:flex;align-items:center;gap:2vh}
+header h1{margin:0;font-size:3vh;font-weight:700}
+header .sub{color:var(--muted);font-size:1.8vh}
+header .clock{margin-left:auto;font-size:3vh;font-weight:700;font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:.6vh;overflow:hidden;font-size:1.6vh;background:var(--card)}
+.seg span{padding:.4vh 1.2vh;border-right:1px solid var(--line);color:var(--muted);cursor:pointer}
+.seg span:last-child{border-right:0}.seg span.on{background:var(--text);color:var(--card)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:1vh;padding:1.4vh 1.8vh;min-width:0;min-height:0;display:flex;flex-direction:column}
+.card h2{margin:0 0 1vh;font-size:2vh;font-weight:700;display:flex;gap:1vh;align-items:baseline}
+.card h2 small{margin-left:auto;font-size:1.4vh;font-weight:400;color:var(--muted)}
+.dot{width:1.1vh;height:1.1vh;border-radius:50%;display:inline-block;flex:none}
+/* Kennzahlen wie Umami «Metrics bar» */
+.kpis{grid-column:2/4;display:grid;grid-template-columns:repeat(5,1fr);padding:0;overflow:hidden}
+.kpi{padding:1.4vh 1.8vh;border-right:1px solid var(--line)}
+.kpi:last-child{border-right:0}
+.kpi .l{font-weight:700;font-size:1.6vh;display:block}
+.kpi .v{font-size:4.6vh;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;display:block;margin:.3vh 0 .5vh}
+.pill{display:inline-flex;gap:.4vh;align-items:center;font-size:1.5vh;padding:.15vh .7vh;border-radius:.4vh;font-variant-numeric:tabular-nums}
+.pill.good{color:var(--up);background:var(--up-bg)}.pill.bad{color:var(--dn);background:var(--dn-bg)}
+.pill.flat{color:var(--muted);background:var(--grid)}
+/* Jetzt aktiv */
+.live .n{font-size:9vh;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:1.5vh}
+.pulse{width:1.8vh;height:1.8vh;border-radius:50%;background:var(--live);box-shadow:0 0 0 0 var(--live);animation:p 2s infinite}
+@keyframes p{70%{box-shadow:0 0 0 1.6vh transparent}100%{box-shadow:0 0 0 0 transparent}}
+.live .by{display:flex;flex-wrap:wrap;gap:.6vh 1.6vh;margin-top:1vh;font-size:1.6vh}
+.live .by span{display:inline-flex;gap:.6vh;align-items:center}
+/* Listen wie Umami «Metrics table» */
+.mt{display:grid;gap:.15vh;font-size:1.7vh}
+.mt .row{display:grid;grid-template-columns:2.6vh 1fr auto 6.5vh;gap:1vh;align-items:center;padding:.45vh 0;position:relative}
+.mt .row .bg{position:absolute;inset:.2vh auto .2vh 0;border-radius:.4vh;opacity:.13;z-index:0}
+.mt .row>*{position:relative;z-index:1}
+.mt .n{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.mt .p{color:var(--muted);font-variant-numeric:tabular-nums;border-left:1px solid var(--line);padding-left:1vh}
+.flag{width:2.4vh;height:1.7vh;object-fit:cover;border-radius:.2vh;box-shadow:0 0 0 1px var(--line);background:var(--grid)}
+.mt .head{display:grid;grid-template-columns:1fr auto 6.5vh;gap:1vh;color:var(--muted);font-size:1.4vh;padding-left:3.6vh}
+.mt.brands .row{grid-template-columns:2.6vh 1fr 6vh 6vh 6.5vh}
+.mt.brands .head{grid-template-columns:1fr 6vh 6vh 6.5vh}
+/* Trichter */
+.funnel{display:grid;gap:1.3vh;overflow:hidden}
+.fun h3{margin:0 0 .4vh;font-size:1.6vh;font-weight:700;display:flex;gap:.8vh;align-items:center}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:.6vh}
+.st{background:var(--grid);border-radius:.6vh;height:4.6vh;position:relative;overflow:hidden}
+.st .f{position:absolute;inset:auto 0 0 0;background:var(--views)}
+.st .t{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:0 .8vh;font-size:1.35vh;line-height:1.15}
+.st .t b{font-size:2vh;font-variant-numeric:tabular-nums}
+.st .t small{font-weight:400;font-size:1.3vh;color:var(--muted)}
+/* Verlauf */
+.chart{flex:1;min-height:0}.chart svg{width:100%;height:100%;display:block}
+.ax{fill:var(--muted);font-size:11px}
+.legend{display:flex;justify-content:center;gap:2vh;font-size:1.5vh;color:var(--muted);margin-top:.4vh}
+.legend span{display:inline-flex;gap:.6vh;align-items:center}
+/* Ticker */
+.tick{list-style:none;margin:0;padding:0;overflow:hidden;font-size:1.6vh}
+.tick li{display:grid;grid-template-columns:5.5vh 2.6vh 1fr auto;gap:.8vh;align-items:center;padding:.5vh 0;border-bottom:1px solid var(--line)}
+.tick li.new{animation:in 1s}
+@keyframes in{from{background:color-mix(in srgb,var(--visitors) 20%,transparent)}}
+.tick time{color:var(--muted);font-variant-numeric:tabular-nums}
+.tick .w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;gap:.7vh;align-items:center}
+.tick .x{color:var(--muted);font-size:1.4vh}
+/* Ereignisse */
+.ev{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.35fr);gap:.8vh 1.2vh}  /* drei Reihen, je bis drei Zeilen Marken */
+.ev .l{font-weight:700;font-size:min(1.5vh,.8vw);line-height:1.25;white-space:nowrap}
+.ev .v{font-size:2.9vh;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.ev .s{font-size:1.3vh;line-height:1.2;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.ev .like .l,.ev .like .v{color:var(--like)}
+footer{grid-column:1/-1;color:var(--muted);font-size:1.3vh;display:flex;gap:2vh}
+footer span:last-child{margin-left:auto}
+.a{grid-column:1}.b{grid-column:2}.c{grid-column:3}
+.r3{grid-row:3}.r4{grid-row:4}
+.fit{overflow:hidden;min-height:0;flex:1;align-content:start}
+.empty{color:var(--muted);padding:1vh 0}
+/* Markenfilter */
+.flt{display:inline-flex;align-items:center;gap:.8vh;font-size:1.6vh;padding:.3vh 1vh;border-radius:.6vh;background:var(--text);color:var(--card);cursor:pointer}
+.flt b{font-weight:700}.flt[hidden]{display:none}
+.mt.brands .row{cursor:pointer;border-radius:.4vh}
+.mt.brands.f .row{opacity:.45}.mt.brands.f .row.on{opacity:1;box-shadow:inset 0 0 0 2px var(--text)}
+.all{font-size:1.3vh;font-weight:400;color:var(--muted);border:1px dashed var(--muted);border-radius:.4vh;padding:0 .6vh;margin-left:.6vh}
+.card h2 .seg{font-size:1.3vh;margin-left:1vh}
+.warn{color:var(--dn);background:var(--dn-bg);border-radius:.4vh;padding:.3vh 1vh;font-size:1.5vh;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="board">
+  <header>
+    <h1>Immich Tools</h1><span class="sub" id="sub">Apps + Öffentlich · alle Marken</span>
+    <span class="seg" id="zeit"><span data-z="heute">Heute</span><span data-z="7">7 Tage</span><span data-z="30">30 Tage</span></span>
+    <span class="seg" id="theme"><span data-t="light">Hell</span><span data-t="dark">Dunkel</span></span>
+    <span class="flt" id="flt" hidden title="Filter aufheben">Filter: <b id="fltN"></b> ×</span>
+    <span class="warn" id="warn" hidden></span>
+    <span class="clock" id="clock">--:--</span>
+  </header>
+
+  <section class="card live a" style="grid-row:2">
+    <h2>Jetzt aktiv<span id="liveS"></span> <small>letzte 5 Min.</small></h2>
+    <div class="n"><span class="pulse"></span><span id="active">–</span></div>
+    <div class="by" id="activeBy"></div>
+  </section>
+
+  <section class="card kpis" id="kpis"></section>
+
+  <section class="card a r3">
+    <h2>Marken <small data-p="Besucher ">Besucher heute</small></h2>
+    <div class="mt brands fit" id="brands"></div>
+  </section>
+
+  <section class="card a r4">
+    <h2>Herkunft<span class="sc" data-s="countries"></span> <small data-p="Besucher ">Besucher heute</small></h2>
+    <div class="mt fit" id="countries"></div>
+  </section>
+
+  <section class="card b r3">
+    <h2><span id="chartT">Verlauf heute</span><span class="sc" data-s="series"></span><span class="seg" id="verlauf"><span data-v="heute">Heute</span><span data-v="24h">24 h</span></span> <small id="chartU">pro Stunde</small></h2>
+    <div class="chart" id="hours"></div>
+    <div class="legend"><span><span class="dot" style="background:var(--visitors)"></span>Besucher</span><span><span class="dot" style="background:var(--views)"></span>Aufrufe</span></div>
+  </section>
+
+  <section class="card b r4">
+    <h2>Kiosk-Ablauf <small id="funT">Besucher je Schritt heute · % vom Start</small></h2>
+    <div class="funnel fit" id="funnel"></div>
+  </section>
+
+  <section class="card c r3">
+    <h2>Live<span id="tickS"></span> <small>letzte 30 Min.</small></h2>
+    <ul class="tick fit" id="tick"></ul>
+  </section>
+
+  <section class="card c r4">
+    <h2>Ereignisse<span class="sc" data-s="events"></span> <small data-p="">heute</small></h2>
+    <div class="ev fit" id="events"></div>
+  </section>
+
+  <footer><span>Aufrufe = Seitenaufrufe · Besucher = verschiedene Sitzungen, je Website gezählt · <span id="cmp">Vergleich mit gestern zur gleichen Zeit</span></span><span>Quelle: Umami-API, ohne Codes und Sitzungs-IDs</span><span id="stand">Stand --:--:--</span></footer>
+</div>
+
+<script>
+'use strict';
+const P=new URLSearchParams(location.search);
+const K=P.get('k')||'';
+let ZEIT=['heute','7','30'].includes(P.get('zeit'))?P.get('zeit'):'heute';
+let THEME=P.get('theme')==='dark'?'dark':'light';
+let VERLAUF=P.get('verlauf')==='24h'?'24h':'heute';
+const BRANDS=['smart-album','mosaic','collage','reel','face-timelapse','puzzle','booklet','duplicates','fold-image','events'];
+let MARKE=BRANDS.includes(P.get('marke'))?P.get('marke'):'';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const B={'smart-album':'Smart-Album',mosaic:'Mosaik',collage:'Collage',reel:'Reels','face-timelapse':'Face-Timelapse',puzzle:'Puzzle',booklet:'Booklet',duplicates:'Duplicates','fold-image':'Fold-Image',events:'Events',immich:'Immich'};
+const col=k=>B[k]?`var(--b-${k})`:'var(--muted)';
+const dot=k=>`<span class="dot" style="background:${col(k)}"></span>`;
+const pct=(n,t)=>t?Math.round(n/t*100)+' %':'–';
+const FLAG=cc=>/^[a-z]{2}$/.test(cc)?`<img class="flag" src="/board/flag/${cc}.png?k=${encodeURIComponent(K)}" alt="">`:'<span class="flag"></span>';
+let LAND;try{LAND=new Intl.DisplayNames(['de-CH'],{type:'region'})}catch(e){LAND=null}
+const land=cc=>{try{return LAND?LAND.of(cc.toUpperCase()):cc.toUpperCase()}catch(e){return cc.toUpperCase()}};
+const NUM=new Intl.NumberFormat('de-CH');
+const n0=v=>NUM.format(Math.round(v||0));
+const PLABEL={heute:'heute','7':'7 Tage','30':'30 Tage'};
+const fmtT=ms=>new Date(ms).toTimeString().slice(0,5);
+const dur=s=>{s=Math.round(s||0);const m=Math.floor(s/60);return m?`${m}m ${s%60}s`:`${s}s`};
+
+function setSeg(){
+  for(const s of $('zeit').children)s.classList.toggle('on',s.dataset.z===ZEIT);
+  for(const s of $('theme').children)s.classList.toggle('on',s.dataset.t===THEME);
+  for(const s of $('verlauf').children)s.classList.toggle('on',s.dataset.v===VERLAUF);
+  $('verlauf').hidden=ZEIT!=='heute';
+  $('flt').hidden=!MARKE;$('fltN').textContent=B[MARKE]||'';
+  $('sub').textContent='Apps + Öffentlich · '+(MARKE?B[MARKE]:'alle Marken');
+  $('brands').classList.toggle('f',!!MARKE);
+  document.documentElement.dataset.theme=THEME;
+  const q=new URLSearchParams(location.search);q.set('zeit',ZEIT);q.set('theme',THEME);
+  if(VERLAUF==='24h')q.set('verlauf','24h');else q.delete('verlauf');
+  if(MARKE)q.set('marke',MARKE);else q.delete('marke');
+  history.replaceState(null,'','?'+q.toString());
+  document.querySelectorAll('[data-p]').forEach(e=>e.textContent=e.dataset.p+PLABEL[ZEIT]);
+  $('chartT').textContent=ZEIT!=='heute'?'Verlauf '+PLABEL[ZEIT]:VERLAUF==='24h'?'Verlauf letzte 24 h':'Verlauf heute';
+  $('chartU').textContent=ZEIT==='heute'?'pro Stunde':'pro Tag';
+  $('funT').textContent=`Besucher je Schritt ${PLABEL[ZEIT]} · % vom Start`;
+  $('cmp').textContent=ZEIT==='heute'?'Vergleich mit gestern zur gleichen Zeit':`Vergleich mit den ${PLABEL[ZEIT]} davor`;
+}
+$('zeit').onclick=e=>{const z=e.target.dataset.z;if(!z||z===ZEIT)return;ZEIT=z;setSeg();load()};
+$('theme').onclick=e=>{const t=e.target.dataset.t;if(!t)return;THEME=t;setSeg();drawChart()};
+$('verlauf').onclick=e=>{const v=e.target.dataset.v;if(!v||v===VERLAUF)return;VERLAUF=v;setSeg();load()};
+// Marke anklicken filtert das Board, zweiter Klick (oder der Filter oben) zeigt wieder alle
+function setMarke(b){MARKE=b===MARKE?'':b;setSeg();load(true)}
+$('brands').onclick=e=>{const r=e.target.closest('.row[data-b]');if(r)setMarke(r.dataset.b)};
+$('flt').onclick=()=>setMarke(MARKE);
+// Kennzeichnung je Kachel: «alle Marken», wenn Umami dort nicht nach Marke filtert; «nach Adresse» für Echtzeit
+function scopes(sc){sc=sc||{};
+  document.querySelectorAll('.sc').forEach(e=>e.innerHTML=MARKE&&sc[e.dataset.s]==='all'?'<span class="all">alle Marken</span>':'');
+  const pth=MARKE&&sc.live==='path'?'<span class="all" title="Umami filtert Echtzeit nicht nach Marke; Marke aus Adresse">nach Adresse</span>':'';
+  $('liveS').innerHTML=pth;$('tickS').innerHTML=pth}
+
+// Kennzahlen wie Umami «Metrics bar». good = grün, auch wenn die Absprungrate sinkt.
+function pill(now,prev,lowGood){
+  if(!prev&&!now)return '<span class="pill flat">–</span>';
+  if(!prev)return '<span class="pill flat">neu</span>';
+  const d=Math.round((now-prev)/prev*100);
+  if(!d)return '<span class="pill flat">0 %</span>';
+  const good=lowGood?d<0:d>0;
+  return `<span class="pill ${good?'good':'bad'}">${d>0?'↑':'↓'} ${Math.abs(d)} %</span>`;
+}
+function renderKpis(k){
+  const a=k.now,b=k.prev;
+  const rows=[['Besucher',n0(a.visitors),pill(a.visitors,b.visitors)],['Besuche',n0(a.visits),pill(a.visits,b.visits)],
+    ['Aufrufe',n0(a.pageviews),pill(a.pageviews,b.pageviews)],['Absprungrate',Math.round(a.bounce)+' %',pill(a.bounce,b.bounce,true)],
+    ['Ø Besuchsdauer',dur(a.duration),pill(a.duration,b.duration)]];
+  $('kpis').innerHTML=rows.map(([l,v,p])=>`<div class="kpi"><span class="l">${l}</span><span class="v">${v}</span>${p}</div>`).join('');
+}
+function renderLive(l){
+  $('active').textContent=n0(l.active);
+  const by=Object.entries(l.activeBy||{}).sort((x,y)=>y[1]-x[1]);
+  $('activeBy').innerHTML=by.map(([k,n])=>`<span>${dot(k)}${esc(B[k]||k)} ${n}</span>`).join('');
+  const t=$('tick'),old=new Set([...t.children].map(li=>li.dataset.id));
+  t.innerHTML=(l.ticker||[]).map(x=>{const id=[x.t,x.cc,x.brand,x.step].join('|');
+    return `<li data-id="${esc(id)}"${old.size&&!old.has(id)?' class="new"':''}><time>${x.t?fmtT(x.t*1000):''}</time>${FLAG(x.cc)}<span class="w">${dot(x.brand)}${esc(B[x.brand]||'–')} · ${esc(x.step)}</span><span class="x">${esc(x.device)}</span></li>`}).join('')
+    ||'<li class="empty">Gerade niemand da</li>';
+}
+function renderBrands(list){
+  const tot=list.reduce((s,b)=>s+b.visitors,0),max=Math.max(1,...list.map(b=>b.visitors));
+  $('brands').innerHTML=`<div class="head"><span>Marke</span><span style="text-align:right">Besucher</span><span style="text-align:right">Aufrufe</span><span></span></div>`+
+    (list.map(b=>`<div class="row${b.brand===MARKE?' on':''}" data-b="${esc(b.brand)}"><span class="bg" style="width:${b.visitors/max*100}%;background:${col(b.brand)}"></span>${dot(b.brand)}<span>${esc(B[b.brand]||b.brand)}</span><span class="n">${n0(b.visitors)}</span><span class="n" style="font-weight:400">${n0(b.views)}</span><span class="p">${pct(b.visitors,tot)}</span></div>`).join('')||'<div class="empty">Noch keine Besucher</div>');
+}
+function renderCountries(list){
+  const tot=list.reduce((s,c)=>s+c.visitors,0),max=Math.max(1,...list.map(c=>c.visitors));
+  $('countries').innerHTML=list.map(c=>`<div class="row"><span class="bg" style="width:${c.visitors/max*100}%;background:var(--visitors)"></span>${FLAG(c.cc)}<span>${esc(land(c.cc))}</span><span class="n">${n0(c.visitors)}</span><span class="p">${pct(c.visitors,tot)}</span></div>`).join('')||'<div class="empty">Noch keine Besucher</div>';
+}
+function renderFunnel(list){
+  const names=['Start','Fotos','Gestalten','Teilen'];
+  $('funnel').innerHTML=list.map(f=>`<div class="fun"><h3>${dot(f.brand)}${esc(B[f.brand]||f.brand)}-Kiosk</h3><div class="steps">${names.map((n,i)=>`<div class="st"><div class="f" style="height:${Math.min(100,f.steps[i]/f.steps[0]*100)}%"></div><div class="t">${n}<b>${n0(f.steps[i])}${i?` <small>${pct(f.steps[i],f.steps[0])}</small>`:''}</b></div></div>`).join('')}</div></div>`).join('')||'<div class="empty">Kein Kiosk-Besuch</div>';
+}
+function renderEvents(e){
+  const by=x=>(x.by||[]).map(([k,v])=>`${esc(B[k]||{kiosk:'Kiosk',app:'App'}[k]||k)} ${n0(v)}`).join(' · ');
+  const rows=[['Links geöffnet',e.links],['Erstellt',e.Erstellt],['Geteilt',e.Geteilt],['♥ Likes',e.Like],['Hinweise',e.Hinweis],['Kiosk-Starts',e.kiosk],
+    ['Booklets erstellt',e.booklets],['Abgleiche erstellt',e.comparisons],['Fold-Image Hefte erstellt',e.foldbooks]];
+  $('events').innerHTML=rows.map(([l,x])=>`<div${l.includes('♥')?' class="like"':''}><div class="l">${l}</div><div class="v">${x&&x.total===null?'–':n0(x&&x.total)}</div><div class="s">${x?by(x):''}</div></div>`).join('');
+}
+
+// Verlauf: Aufrufe hellblau, Besucher dunkelblau davor (wie Umami)
+let SER=[];
+function drawChart(){
+  const el=$('hours');const W=el.clientWidth,H=el.clientHeight;if(!W||!H)return;
+  const fs=Math.max(11,Math.round(innerHeight*.011));
+  let pts;
+  const hk=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}`;
+  if(ZEIT==='heute'&&VERLAUF==='24h'){const m=new Map(SER.map(p=>[p.x.slice(0,13).replace('T',' '),p]));const h0=new Date();h0.setMinutes(0,0,0);
+    pts=[...Array(24)].map((_,i)=>{const d=new Date(h0.getTime()-(23-i)*36e5);return {lab:String(d.getHours()).padStart(2,'0'),p:m.get(hk(d))||{views:0,visitors:0},show:i%2===1}})}
+  else if(ZEIT==='heute'){const m=new Map(SER.map(p=>[new Date(p.x.replace(' ','T')).getHours(),p]));const h=new Date().getHours();
+    pts=[...Array(24)].map((_,i)=>({lab:String(i).padStart(2,'0'),p:i>h?null:(m.get(i)||{views:0,visitors:0}),show:i%2===0}))}
+  else{const m=new Map(SER.map(p=>[p.x.slice(0,10),p]));const days=+ZEIT;const d0=new Date();d0.setHours(12,0,0,0);
+    pts=[...Array(days)].map((_,i)=>{const d=new Date(d0.getTime()-(days-1-i)*864e5);const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      return {lab:`${d.getDate()}.${d.getMonth()+1}.`,p:m.get(key)||{views:0,visitors:0},show:days<=7||i%3===0}})}
+  const pl=fs*2.8,pb=fs*1.6,pt=6,cw=(W-pl)/pts.length;
+  const top=Math.max(5,...pts.map(x=>x.p?x.p.views:0));
+  const step=[1,2,5,10,20,25,50,100,200,250,500,1000,2000,5000].find(s=>top/s<=5)||10000;
+  const ymax=Math.ceil(top*1.08/step)*step;
+  const y=v=>pt+(H-pt-pb)*(1-v/ymax);
+  let s=`<svg viewBox="0 0 ${W} ${H}" style="font-size:${fs}px">`;
+  for(let g=0;g<=ymax;g+=step)s+=`<line x1="${pl}" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="var(--grid)"/><text class="ax" x="${pl-6}" y="${y(g)+fs/3}" text-anchor="end">${n0(g)}</text>`;
+  pts.forEach((x,i)=>{const X=pl+i*cw+cw*.12,w=cw*.76;
+    if(x.p){s+=`<rect x="${X}" y="${y(x.p.views)}" width="${w}" height="${y(0)-y(x.p.views)}" rx="2" fill="var(--views)"/>`;
+      s+=`<rect x="${X}" y="${y(x.p.visitors)}" width="${w}" height="${y(0)-y(x.p.visitors)}" rx="2" fill="var(--visitors)"/>`}
+    if(x.show)s+=`<text class="ax" x="${pl+i*cw+cw/2}" y="${H-3}" text-anchor="middle">${x.lab}</text>`});
+  el.innerHTML=s+'</svg>';
+}
+
+// Auf kleinen Bildschirmen weniger Zeilen statt kleinerer Schrift
+function fit(){
+  document.querySelectorAll('.fit').forEach(el=>{let kids=[...el.children].filter(c=>!c.classList.contains('head'));
+    kids.forEach(c=>c.hidden=false);
+    for(let i=kids.length-1;i>0&&el.scrollHeight>el.clientHeight+1;i--)kids[i].hidden=true});
+}
+
+let LAST=0,busy=false;
+async function load(force){
+  if(busy&&!force)return;busy=true;
+  try{
+    const r=await fetch(`/board/data?k=${encodeURIComponent(K)}&zeit=${ZEIT}&verlauf=${VERLAUF}&marke=${MARKE}`,{cache:'no-store'});
+    if(!r.ok)throw new Error(r.status);
+    const d=await r.json();
+    if((d.filter||'')!==MARKE)return;  // Antwort zu einem alten Filter
+    scopes(d.scope);
+    if(d.live)renderLive(d.live);
+    if(d.kpis&&d.period===ZEIT&&(ZEIT!=='heute'||d.verlauf===VERLAUF)){renderKpis(d.kpis);renderBrands(d.brands||[]);renderCountries(d.countries||[]);renderFunnel(d.funnel||[]);renderEvents(d.events||{});SER=d.series||[];drawChart()}
+    LAST=d.at||Date.now();
+    warn((d.errors||[]).join(' · '));
+    fit();
+  }catch(e){warn('Keine Verbindung – letzter Stand bleibt stehen')}
+  finally{busy=false;stand()}
+}
+function warn(t){const w=$('warn');w.hidden=!t;w.textContent=t||''}
+function stand(){$('stand').textContent=LAST?'Stand '+new Date(LAST).toTimeString().slice(0,8):'Stand --:--:--'}
+function clock(){$('clock').textContent=new Date().toTimeString().slice(0,5)}
+
+setSeg();clock();load();
+setInterval(load,15000);setInterval(clock,5000);
+addEventListener('resize',()=>{drawChart();fit()});
+// einmal pro Nacht ganz neu laden (Kiosk-Browser)
+(()=>{const n=new Date(),t=new Date(n);t.setHours(3,30,0,0);if(t<=n)t.setDate(t.getDate()+1);setTimeout(()=>location.reload(),t-n)})();
+</script>
+</body>
+</html>

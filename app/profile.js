@@ -16,6 +16,12 @@
 //   Sitzung nicht zum Dienst gehört (z. B. ein Freigabelink).
 // - data-logout="/pfad": Abmelden per POST an diesen Pfad, Standard /api/auth/logout. Eine Weiterleitung als Antwort
 //   (z. B. 303) wird nicht verfolgt, danach geht es wie immer auf /login.
+// - data-name="Anna Muster" (seit 1.4.0): Gast ohne Login, z. B. eine Person auf ihrer eigenen Seite. Der Kreis zeigt ihre
+//   Initialen (AM), das Menü ihren Namen und darunter data-service. Keine Abfrage von /api/auth/session, kein «Abmelden».
+//   data-initials="AM" setzt die Initialen selbst (sonst aus data-name, wie bei LOGIN_NAME).
+// - data-extra="templateId" (seit 1.4.0): Inhalt von <template id="…"> kommt nach Darstellung und Sprache, hinter einer
+//   Trennlinie. Gedacht für eigene Einträge der Seite als <a class="pm-item" href="…"> oder <button class="pm-item">,
+//   Texte und Klicks gehören der Seite (z. B. «Meine Daten»).
 // Farben aus den App-Tokens (--card, --line, --text, --muted, --accent, --bg; Design-Entscheid 2), nur der Schatten ist eigen.
 // Braucht t(), onLang(), setLang(), lang, LANGS und TEXTS aus i18n.js
 (() => {
@@ -48,6 +54,7 @@
   #profileMenu .pm-item { display:flex; align-items:center; gap:10px; width:100%; min-width:0; height:auto; margin:0; padding:10px 12px; border-radius:8px;
     font:15px system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--text); background:none;
     border:2px solid transparent; cursor:pointer; text-align:left; }
+  #profileMenu a.pm-item { box-sizing:border-box; text-decoration:none; }
   #profileMenu .pm-item:hover, #profileMenu .pm-item:focus { outline:none; background:color-mix(in srgb, var(--accent) 10%, transparent); border-color:var(--accent); }
   #profileMenu .pm-item svg { width:18px; height:18px; flex:none; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   #profileMenu .pm-line { border-top:1px solid var(--line); margin:6px 0; }
@@ -120,7 +127,22 @@
       () => lang,
       value => setLang(value));
     menu.append(theme.row, language.row);
+    const extra = slot.dataset.extra && document.getElementById(slot.dataset.extra);
+    if (extra && extra.content) menu.append(el("div", "pm-line"), extra.content.cloneNode(true));
     slot.append(btn, menu);
+
+    // Gast ohne Login (data-name/data-initials): Kopf mit Initialen und Name, ohne «Angemeldet als» und ohne Abmelden
+    const guest = slot.dataset.name || slot.dataset.initials ? { name: (slot.dataset.name || "").trim() } : null;
+    if (guest) {
+      const label = (slot.dataset.initials || "").trim() || initials(guest.name, "");
+      btn.textContent = label;
+      const who = el("div", "pm-who"), circle = el("span", "pm-circle"), text = el("div"), nameEl = el("div", "pm-name");
+      circle.textContent = label; circle.setAttribute("aria-hidden", "true");
+      nameEl.textContent = guest.name || label;
+      text.append(nameEl);
+      if (slot.dataset.service) { const sv = el("div", "pm-sub"); sv.textContent = slot.dataset.service; text.append(sv); }
+      who.append(circle, text); menu.prepend(who);
+    }
 
     let session = null, sub, outText;
     function signedIn(s) {
@@ -141,9 +163,10 @@
     }
 
     function draw() {
-      const what = t(session ? "profile.menu" : "profile.settings");
+      const what = t(session || guest ? "profile.menu" : "profile.settings");
       btn.title = what;
-      btn.setAttribute("aria-label", session ? `${what}: ${session.name || session.user}` : what);
+      const who = session ? session.name || session.user : guest && (guest.name || btn.textContent);
+      btn.setAttribute("aria-label", who ? `${what}: ${who}` : what);
       menu.setAttribute("aria-label", what);
       theme.draw(t("profile.appearance"));
       language.draw(t("lang.label"));
@@ -154,7 +177,7 @@
       }
     }
 
-    const items = () => Array.from(menu.querySelectorAll("button"));
+    const items = () => Array.from(menu.querySelectorAll("button, a.pm-item"));
     const focusFirst = () => { const all = items(); (all.find(b => b.getAttribute("aria-pressed") === "true") || all[0]).focus(); };
     const open = () => { theme.draw(); language.draw(); menu.hidden = false; btn.setAttribute("aria-expanded", "true"); };
     const close = focus => {
@@ -175,7 +198,7 @@
       else if (e.key === "ArrowLeft") next = now.previousElementSibling;
       else if (e.key === "Home") next = all[0];
       else if (e.key === "End") next = all[all.length - 1];
-      if (next && next.tagName === "BUTTON") { e.preventDefault(); next.focus(); }
+      if (next && next.matches("button, a.pm-item")) { e.preventDefault(); next.focus(); }
     });
     document.addEventListener("click", e => { if (!slot.contains(e.target)) close(false); });
     document.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { e.stopPropagation(); close(true); } }, true);
@@ -184,7 +207,7 @@
     draw();
     onLang(draw);
     // Bis die Sitzung da ist, bleibt der Platz reserviert, aber leer: so springt der Kreis nicht vom Buchstaben auf die Initialen
-    if (slot.dataset.session === "off") return;
+    if (slot.dataset.session === "off" || guest) return;
     slot.style.visibility = "hidden";
     fetch("/api/auth/session").then(r => r.json()).then(s => {
       if (s && s.enabled && s.user) { signedIn(s); draw(); }
