@@ -13,8 +13,8 @@ with see them through their link.
 | Feature | In short |
 |---|---|
 | Smart albums | Person, place, period, folder or combination; AND, OR and "not"; exact or "add only" |
-| People | Share albums with people, with link, password and expiry date; each person gets one overview page with all their albums |
-| Contacts | One address book for the people you share with: notes, birthday, block a contact, requests for access |
+| Sharing | Share albums with contacts and groups, with link, password and expiry date; each of them gets one overview page with all their albums |
+| Contacts and groups | One address book for the people you share with: people groups, relationships, notes, birthday, access and views, block a contact, requests for access |
 | Upload areas | A link where guests hand in photos and videos; you check them and take them into an album or folder |
 | ZIP downloads | Send a selection as one download link, with password, expiry date and without GPS data |
 | Public gallery | Optional: chosen albums on a public page, by folder, as a timeline or as tiles |
@@ -266,6 +266,52 @@ or **About** in the app's menu.
 the new `compose.yaml`. The old name no longer works. For upload areas and ZIP downloads, add the
 [new permissions](#1-api-key) to your API key.
 
+### People become contacts (from 1.3.0)
+
+Contacts and people groups now live in one place, under **Contacts and groups**. People, groups and relationships you have kept
+under "People" are transferred once, by you, using a checklist.
+
+**Do I need to do anything?** Only if you already have people, people groups or old codes. In that case you see
+"12 entries from “People” not transferred yet" at the top of that page. No notice means there is nothing to do. Until you
+transfer, everything keeps working as before.
+
+1. Open **Contacts and groups** and click **Check 12 entries** next to the notice.
+2. Go through the list. Clear cases are ticked. Where it says "decide", choose **New contact**, **As a people group**,
+   **To contact …** or **Do not transfer**. If details differ, pick the right one.
+3. Click **Transfer** and confirm. Only ticked entries are transferred.
+4. Finish open entries later. Running it again never creates duplicates.
+
+Good to know:
+
+- Old links, passwords and pictures stay as they are. If a contact already has an overview of its own, both links stay valid.
+- Without an e-mail address or last name a contact is incomplete and stays in Smart Albums only. Complete new contacts go to your
+  connected tools, if you have connected any.
+- "People" is still there. A change there also appears on the contact, and vice versa.
+
+**Backup.** Before every transfer a folder `backup-kontakte-YYYYMMDD-HHMMSS` is created automatically in the data folder
+(`./data`, `/data` inside the container). If the backup cannot be created, nothing is transferred.
+
+**Going back**
+
+1. Stop the container: `docker compose stop`.
+2. Copy the current data folder, to be safe.
+3. Copy these files back from the backup folder: `persons.json`, `recipients.json`, `recipients_pics.json`, `person_groups.json`,
+   `contact_smart.json`. If one of them is missing in the backup, it did not exist before: remove it from the data folder too.
+4. Leave the `contacts` folder (the address book) as it is if other tools are connected. Otherwise those tools miss changes and
+   show contacts twice. Only without connected tools: replace the `contacts` folder completely with the one from the backup. If
+   you set `CONTACTS_DIR`, it is in that place.
+5. Start the container: `docker compose up -d`. To run the previous version, set the image to `:1.2.0` in `compose.yaml` first.
+   You can run the transfer again at any time.
+
+What going back does not restore:
+
+- If `contacts` stays, the transferred contacts and changed contact details stay too, here and in the connected tools. A new
+  transfer suggests these contacts again by e-mail address instead of creating duplicates.
+- Changes made to people and groups since the backup are lost.
+- Links and their passwords are stored in Immich. A password you changed since the backup still applies to the links, but Smart
+  Albums shows the old one: set it again for the person. A link sent since then keeps working, but its person is missing from
+  the list.
+
 ## Development
 
 No dependencies besides Python 3.12 (Pillow for link previews is optional). The tests run the app against
@@ -274,7 +320,7 @@ No dependencies besides Python 3.12 (Pillow for link previews is optional). The 
 ```bash
 python tests/test_app.py
 python tests/test_en_texts.py
-for t in family_settings family_status contacts contacthub zipdl hub jobs monitor; do python tests/test_$t.py; done
+for t in family_settings family_status contacts contacthub contactimport contactsmart sharelinks zipdl hub jobs monitor; do python tests/test_$t.py; done
 ```
 
 Run the app locally against the mock:

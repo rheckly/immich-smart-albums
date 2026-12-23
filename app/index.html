@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon-smart.png">
 <meta name="apple-mobile-web-app-title" content="Smart Albums">
 <link rel="stylesheet" href="/hp-jobs.css?v={{VERSION}}"><script src="/hp-jobs.js?v={{VERSION}}"></script><script src="/texts.en.js?v={{VERSION}}"></script><script src="/i18n.js?v={{VERSION}}"></script><script src="/profile.js?v={{VERSION}}" defer></script>
+<script src="/contacts-ui.js?v={{VERSION}}"></script>
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 :root{--bg:#f4f4f2;--card:#fff;--fg:#23272b;--muted:#667;--line:#dcdcd8;--acc:#2f6f8f;--acc2:#e2edf2;--err:#b42318;--warn:#a15c00;--ok:#1f7a3d;--on:#fff;color-scheme:light}
@@ -46,7 +47,7 @@ a.paneBtn{display:inline-block;border:1px solid var(--line);color:var(--text);te
 .thS{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}.thS:hover{text-decoration:underline}
 .thA{display:inline-block;min-width:1em;font-size:10px;margin-left:2px}
 .paneHead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}.paneHead h2{margin:0;font-size:18px;flex:1;min-width:0}
-.paneHead .x{padding:1px 10px}
+
 /* Smart-Album bearbeiten als Panel rechts (1.0.89) */
 .edForm>label:first-child,.edForm>p:first-child{margin-top:0}
 /* Formel-Editor «Zeilen»: ein Teil pro Zeile, UND/ODER links, durchgezogene Klammern, keine Farbe je Ebene */
@@ -83,7 +84,9 @@ input.sw:focus-visible{outline:2px solid var(--acc);outline-offset:2px}input.sw:
 .jbSt{flex:none;padding:0 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--acc2);color:var(--muted)}
 .jbSt.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}.jbSt.bad{color:var(--err);background:color-mix(in srgb,var(--err) 14%,transparent)}
 .dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block;background:var(--c)}.dot.k{border:1.5px solid var(--c);background:repeating-linear-gradient(135deg,var(--c) 0 1.6px,var(--card) 1.6px 3.2px)}
-.blade:is([data-key="ct"],[data-key="ctr"])>.doneRow:has(.bladeActs>*){display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}.blade:is([data-key="ct"],[data-key="ctr"]) .bladeActs:has(>*){display:contents}.blade:is([data-key="ct"],[data-key="ctr"])>.doneRow button{padding-left:8px;padding-right:8px;white-space:nowrap}.ctTop{display:flex;gap:8px;align-items:center;margin:0 0 10px}.ctTop input{flex:1;margin:0}.ctGrp{margin:0 0 14px}.ctGrp>h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 6px}.ctRow{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;margin:0 0 6px;background:var(--card)}.ctRow.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 8%,var(--card))}@media (hover:hover){.ctRow:hover{border-color:color-mix(in srgb,var(--acc) 55%,var(--line))}}.ctIni{flex:none;width:32px;height:32px;border-radius:50%;background:var(--acc2);display:grid;place-items:center;font-size:13px;font-weight:600}.ctMain{flex:1;min-width:0}.ctMain b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ctMain small{display:block;color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ctChip{flex:none;display:inline-block;font-size:11px;font-weight:600;line-height:16px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}.ctChip.acc{border-color:var(--accent);color:var(--accent)}.ctChip.ok{border-color:var(--ok);color:var(--ok)}.ctChip.err{border-color:var(--err);color:var(--err)}.ctPill{display:inline-block;font-size:12px;line-height:18px;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600;white-space:nowrap}.ctPill[hidden]{display:none}.ctLogo{width:16px;height:16px;vertical-align:-3px;margin-right:4px}.ctDup{color:var(--warn);font-size:13px;margin:4px 0}.ctFld{position:relative}.ctFld .okc{position:absolute;right:0;top:0;font-size:13px}.ctDet textarea{width:100%;min-height:70px}.ctNm{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}@media(max-width:600px){.ctNm{grid-template-columns:1fr}}.ctTopSt{margin:12px 0}.ctOld{display:flex;gap:10px;align-items:center;font-size:13px;margin:6px 0}.ctOld span{flex:1}.ctErrTxt{font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere;margin:4px 0}
+.ctgAv{display:contents}.ctgAv>*{border-radius:10px!important}
+.ctRow.ctImpB{padding:10px;flex-direction:column;align-items:stretch;gap:8px}.ctImpT{display:flex;align-items:center;gap:10px}.ctImpT>input,.ctImpT>.ctChip{flex:none;margin-left:0}.ctImpT>select{flex:none;width:210px}.ctImpF{display:flex;align-items:flex-start;gap:10px;padding-left:28px;font-size:13px}.ctImpK{flex:none;width:104px;overflow-wrap:anywhere;color:var(--muted)}.ctImpR{flex:1;min-width:0;display:grid;gap:6px}.ctImpR label{margin:0;display:flex;gap:6px;align-items:flex-start;overflow-wrap:anywhere}.ctImpR img{width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:middle}.ctImpF>select{flex:1;min-width:0}#ctImpL{container-type:inline-size}@container (max-width:480px){.ctImpT{flex-wrap:wrap}.ctImpT>.ctMain{flex:1 1 140px}.ctImpT>select{flex:1 1 100%;width:100%}}
+:is(#ctHd,#ctgHd) .rcHead>:nth-child(2){flex:1;min-width:0}:is(#ctHd,#ctgHd) .rcHead>.btnRow{flex-direction:column;align-items:stretch;flex:none;width:128px}:is(#ctHd,#ctgHd) .rcHead>.btnRow button{padding-left:8px;padding-right:8px}:is(#ctSt,#ctgSt) .rcSteps li{min-height:37px}:is(#ctSt,#ctgSt) .rcSteps li>span{line-height:1.2}:is(#ctSt,#ctgSt) .rcSteps li>button{flex:none;width:128px;padding-left:8px;padding-right:8px}.ctMem{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}.ctMem>a,.ctMem>.ctMain{flex:1;min-width:0}.ctMem .ctMain small{display:block;font-size:12px;white-space:normal}.ctRow.ctBx{cursor:default;margin:8px 0 0;padding:6px 8px}.ctRow.ctBx.go{cursor:pointer}.ctBx .ctMain small{white-space:normal}.ctBx>button{flex:none}.ctSq{width:40px;height:40px;min-width:0;min-height:0;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:20px;line-height:1}.ctBx>a.ctSq{border-radius:8px}.ctStat{margin:10px 0 8px;padding-top:8px;border-top:1px solid var(--line)}.ctStat>p.muted{font-size:13px;margin:2px 0 0}.ctBx>.ctTx{height:36px;min-height:0;padding-top:0;padding-bottom:0}#ctList .rcN small,#ctGrpList .rcN small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}#ctList .rcN .ctChip{margin-top:3px}@media(min-width:721px){#ctList th:nth-child(2),#ctList td:nth-child(2){min-width:170px}}.ctTop{display:flex;gap:8px;align-items:center;margin:0 0 10px}.ctTop input{flex:1;margin:0}.ctGrp{margin:0 0 14px}.ctGrp>h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 6px}.ctRow{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;margin:0 0 6px;background:var(--card)}.ctRow.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 8%,var(--card))}@media (hover:hover){.ctRow:hover{border-color:color-mix(in srgb,var(--acc) 55%,var(--line))}}.ctIni{flex:none;width:32px;height:32px;border-radius:50%;background:var(--acc2);display:grid;place-items:center;font-size:13px;font-weight:600}.ctMain{flex:1;min-width:0}.ctMain b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ctMain small{display:block;color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ctChip{flex:none;display:inline-block;font-size:11px;font-weight:600;line-height:16px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}.ctChip.acc{border-color:var(--accent);color:var(--accent)}.ctChip.ok{border-color:var(--ok);color:var(--ok)}.ctChip.err{border-color:var(--err);color:var(--err)}.ctPill{display:inline-block;font-size:12px;line-height:18px;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600;white-space:nowrap}.ctPill[hidden]{display:none}.ctLogo{width:16px;height:16px;vertical-align:-3px;margin-right:4px}.ctDup{color:var(--warn);font-size:13px;margin:4px 0}.ctFld{position:relative}.ctFld .okc{position:absolute;right:0;top:0;font-size:13px}.ctDet textarea{width:100%;min-height:70px}.ctNm{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}@media(max-width:600px){.ctNm{grid-template-columns:1fr}}.ctTopSt{margin:12px 0}.ctOld{display:flex;gap:10px;align-items:center;font-size:13px;margin:6px 0}.ctOld span{flex:1}.ctErrTxt{font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere;margin:4px 0}
 .kiT .jbSt,.kiDet .jbSt{white-space:nowrap}.jbSt.kiOff{background:none;border:1px dashed var(--muted);color:var(--muted)}.jbSt.kiPau{background:none;border:1px solid var(--muted);color:var(--muted)}.kiErr{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted);cursor:pointer;margin-top:2px}.kiErr.open{display:block}.kiAns{font-size:12px;color:var(--muted);margin-left:6px;white-space:nowrap}.kiT .kiAns{display:none}@media(max-width:600px){.kiT th:nth-child(4),.kiT td:nth-child(4){display:none}.kiAns,.kiT .kiAns{display:block;margin:2px 0 0;white-space:normal}}.kiT tr.r{cursor:pointer}.kiT tr.r:hover,.kiT tr.on{background:var(--acc2)}.kiN{display:inline-flex;gap:6px;align-items:center}.kiU{font-size:12px;overflow-wrap:anywhere}.okc{color:var(--ok)}button.addB{border-style:dashed;color:var(--acc)}
 .kiKey{border:2px solid var(--warn);border-radius:8px;padding:10px 12px;margin:10px 0}.kiKey code{display:block;font-size:14px;padding:8px;margin:6px 0;overflow-wrap:anywhere;background:var(--bg);user-select:all}.kiKey p{margin:0 0 6px;font-size:14px}
 .kiEmpty{border:1px dashed var(--line);border-radius:10px;padding:16px;max-width:560px}.kiEmpty p{margin:0 0 8px}.kiDet .kiLst{margin:0 0 6px;padding-left:18px;font-size:14px}.kiDet .kiLst li{margin:2px 0}.kiDet .kimore{font-size:14px;margin:0 0 6px}
@@ -192,7 +195,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:var(--on)}button.
 
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
 .plink{margin:8px 0;padding-left:10px;border-left:3px solid var(--line)}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.muted{color:var(--muted);font-size:13px}.err{color:var(--err);font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.muted{color:var(--muted);font-size:13px}.err{color:var(--err);font-size:13px}.err .lost{color:var(--warn)}.err .fine{color:var(--ok)}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--acc2);border-radius:999px;padding:2px 10px 2px 2px;margin:2px;font-size:13px}
 .chip img{width:22px;height:22px;border-radius:50%;object-fit:cover}
 dialog{border:none;border-radius:14px;padding:0;width:min(760px,96vw);background:var(--card);color:var(--fg)}
@@ -285,7 +288,7 @@ input[type=color]{background:var(--bg);border:1px solid var(--line);border-radiu
 @media (max-width:520px){.tgKpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}}
 .tgMenu>div[hidden]{display:none}.tgMenu .boxTitle .tag{font-size:12px;font-weight:400;margin-left:6px}
 .bladeHdActs button{padding:5px 12px;font-size:13px}
-.bladeX{border:0;background:none;font-size:22px;line-height:1;padding:2px 8px;color:var(--muted)}.bladeX:hover{color:var(--text)}
+
 .paneSection{padding:10px 0;border-bottom:1px solid var(--line)}.paneSection:last-child{border-bottom:0}
 .paneSection h4{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
 .paneSection label{margin:10px 0 4px}
@@ -302,7 +305,18 @@ dl.abKv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:4
 .stat .go{font-size:22px;line-height:1;color:var(--acc);font-weight:600}.stat:hover{border-color:var(--acc)}
 .tiles.stTiles{display:flex;gap:8px;margin:0 0 6px}.stTiles .tile{flex:1}.stDays td{padding:5px 8px;border-bottom:1px solid var(--line)}
 .stDays td.bar{width:35%}.stDays td.bar span{display:block;height:8px;border-radius:4px;background:var(--acc);min-width:2px}
-.btnRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.btnRow.doneRow{justify-content:flex-end;padding-top:10px}button.cpy{padding:3px 6px;line-height:0;vertical-align:middle}button.cpy svg{display:block}button.cpy.ok{color:var(--ok)}button.cpy.bad{color:var(--err)}.bladeActs{margin-right:auto}
+.btnRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.btnRow.doneRow{justify-content:flex-end;padding-top:10px}button.cpy{padding:3px 6px;line-height:0;vertical-align:middle}button.cpy svg{display:block}button.cpy.ok{color:var(--ok)}button.cpy.bad{color:var(--err)}
+/* Fusszeile jedes Blades (B6): Knöpfe gleich breit auf einer Zeile, auch schmal; Rotes ganz links, «Fertig» ganz rechts (Roger 23.12.2026) */
+.doneRow>.bladeActs{display:contents}.doneRow>.bladeActs>.danger{order:-1}:where(.blade,.admPanel,#viewPanel) .doneRow:not(.stepRow){display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}:where(.blade,.admPanel,#viewPanel) .doneRow button{min-width:0;margin:0;padding-left:6px;padding-right:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#vpDone[hidden]{display:none!important}
+/* Kiosk und Tag-Regel haben zu viele lange Knöpfe für eine Zeile: dort bricht das Grid in weitere Zeilen um (GD 23.12.2026) */
+.blade:is([data-key="kiosk"],[data-key="st"]) .doneRow:not(.stepRow){grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));align-items:stretch}.blade:is([data-key="kiosk"],[data-key="st"]) .doneRow button{white-space:normal}
+/* Schliessen-Knopf rechts oben: in jedem Blade derselbe Button, Masse nur hier (Roger 23.12.2026, Werte GD) */
+:root{--closeBox:40px;--closeFs:22px}.bladeX,.paneHead .x{flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:var(--closeBox);height:var(--closeBox);min-width:0;min-height:0;padding:0;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);font-size:var(--closeFs);line-height:1;box-shadow:none}
+:is(.bladeX,.paneHead .x,#jobsPane .hpj .hpj-x,#jobsPane .hpj .hpj-back):hover{background:var(--bg);border-color:var(--muted)}:is(.bladeX,.paneHead .x,#jobsPane .hpj .hpj-x,#jobsPane .hpj .hpj-back):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Reiter im Detail-Blade (Z1a): Kopf, Reiter und Fusszeile stehen, nur der Inhalt scrollt */
+.bladeBd:has(>.ctTabd),.ctTabd{flex:1;min-height:0;display:flex;flex-direction:column}.ctTabd>div:first-child{flex:none;padding-top:10px}.ctTabs{flex:none;display:flex;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px;border-bottom:1px solid var(--line)}.ctTabs{-webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent);mask-image:linear-gradient(90deg,transparent,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent)}.ctTabs button{flex:1 0 auto;padding:10px 6px 8px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);font-size:14px;white-space:nowrap}.ctTabs button[aria-selected=true]{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}.ctTabs button:focus-visible{outline-offset:-2px}.ctTabs button[hidden],.ctPane[hidden],.ctCnt[hidden]{display:none}.ctCnt{display:inline-block;margin-left:4px;padding:0 6px;border:1px solid transparent;border-radius:999px;background:var(--acc2);color:var(--accent);font-size:11px;line-height:16px;font-weight:600}.ctCnt.open{background:none;border-color:var(--accent)}.ctPane{flex:1;min-height:0;overflow:auto;margin:0 -14px;padding:4px 14px 14px}
+#ctLp .btnRow>*,#ctSta .btnRow>*{flex:1 1 0;min-width:0;text-align:center;justify-content:center}#ctSta .stTiles{margin-top:12px}.ctVw{width:100%}.ctVw td{vertical-align:top;overflow-wrap:anywhere}.ctVw td:first-child{white-space:nowrap}.ctVw td>b,.ctVw td>small{display:block;font-weight:400}.ctKp{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin:12px 0 4px}.ctKp button{text-align:left;padding:8px 10px;white-space:normal}.ctKp b{display:block;font-size:18px}.ctKp small{color:var(--muted);font-size:12.5px}
+@media (max-width:600px){.ctTabs button{font-size:13px}}@media (max-height:480px){.bladeBd:has(>.ctTabd),.ctTabd,.ctPane{flex:none;overflow:visible}}
 /* «Fertig» als Fusszeile wie bei Events (.pFoot): klebt unten, bleibt beim Scrollen sichtbar */
 /* Schritt-Fussleiste (Entscheid 64, Vorlage Puzzle): ‹ Vorheriger · Nächster › · Fertig, gleich breit; Handy nur « und » (52px), Panel gleitet */
 .stepRow>button{flex:1 1 0;min-width:0;margin:0;padding-left:6px;padding-right:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stepRow .sm{display:none}.stepRow>.invisible{visibility:hidden}
@@ -311,8 +325,6 @@ dl.abKv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:4
 @keyframes stInR{from{transform:translateX(100%)}}@keyframes stOutR{to{transform:translateX(100%)}}
 @media (prefers-reduced-motion:reduce){.blade.panel.stIn,.blade.panel.stOut{animation:none}}
 .blade>.doneRow,#viewPanel.full>#vpDone{position:sticky;bottom:0;z-index:1;margin:auto -14px 0;padding:10px 14px 12px;background:var(--card);border-top:1px solid var(--line)}
-/* 1.0.199 (Roger): steht in der Fussleiste nur «Fertig», geht der Knopf über die ganze Breite (wie Puzzle/Mosaik); mit weiteren Knöpfen bleibt er klein rechts */
-.bladeActs:empty{display:none}.doneRow:not(:has(.bladeActs>*)):not(:has(>button:not(.paneDone)))>button.paneDone{flex:1 1 auto}
 /* Ganze Box öffnet ihr Panel (P1, 1.0.128, Vorbild Puzzle 0.1.14): Klick weitergereicht im Skript (boxLead) */
 #left section.box:has(> .boxHead > .paneBtn),.tgMenu section.box,.clBox:has(> .clBoxHead > .paneBtn){cursor:pointer}
 @media (hover:hover){#left section.box:has(> .boxHead > .paneBtn):hover,.tgMenu section.box:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.clBox:has(> .clBoxHead > .paneBtn):hover .clBoxHead h3{color:var(--accent)}}
@@ -332,8 +344,8 @@ dl.abKv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:4
 @media (prefers-reduced-motion:reduce){#viewPanel.admIn{animation:none}}
 /* hp-jobs (1.0.179): Zeile «Jobs» zeichnet der Baustein (B4 wie .admRow), seine Blades «Jobs», «Monitor» und Job-Detail stehen in #jobsPane statt im Panel */
 #jobsPane{min-width:0}#jobsPane[hidden]{display:none!important}#jobsPane section.hpj-blade{margin:0;padding:0}
-/* 1.0.180 (GD, Vorlage Collage 0.20.2): Blade-Kopf, ✕/‹ und «Fertig» wie im Panel «Administration» – Kopf 12px 14px, 10px darunter; ✕ 32×25 */
-#jobsPane{--hpj-head-pad:12px 14px 10px;--hpj-ft-pad:10px 14px 12px;--hpj-close-w:32px;--hpj-close-h:25px;--hpj-close-size:15px;--hpj-close-lh:21.75px}
+/* 1.0.180 (GD, Vorlage Collage 0.20.2): Blade-Kopf, ✕/‹ und «Fertig» wie im Panel «Administration» – Kopf 12px 14px, 10px darunter; ✕ wie .bladeX */
+#jobsPane{--hpj-head-pad:12px 14px 10px;--hpj-ft-pad:10px 14px 12px;--hpj-close-box:var(--closeBox);--hpj-close-size:var(--closeFs)}
 #jobsPane .hpj .hpj-x,#jobsPane .hpj .hpj-back{border-radius:8px;background:var(--card);color:var(--text)}
 @media (max-width:860px){#jobsPane{position:fixed;inset:0;z-index:40;overflow:auto;padding:0;background:var(--bg);overscroll-behavior:contain;
   --hpj-top:0px;--hpj-bottom:0px;--hpj-sticky:0px;--hpj-blade-border:0;--hpj-blade-radius:0}body:has(#jobsPane:not([hidden])){overflow:hidden}}  /* schmal randlos wie die Administration */
@@ -356,7 +368,7 @@ dl.abKv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:4
 .rct tr.off td{opacity:.55}.rcN{display:flex;gap:8px;align-items:center;min-width:0}.rcN b{font-weight:500}.rcN .sg{color:var(--acc);font-size:12px}
 @media (max-width:700px){.ltab .hs{display:none}}
 /* Liste neben offenem Panel (1.0.110): Nebenspalten nach Breite der Liste ausblenden statt waagrecht scrollen */
-div:has(>table.ltab){container-type:inline-size}@container (max-width:640px){.ltab .hs{display:none}}
+div:has(>table.ltab){container-type:inline-size}@container (max-width:640px){.ltab .hs{display:none}}@container (max-width:400px){.ltab .hxs{display:none}}
 /* iPhone: Listen nie seitwärts scrollen; Nebenspalten weg (Smart-Alben: Typ, Selektion; Jobs: Takt, Letzter Lauf) */
 @container (max-width:480px){.ltab th,.ltab td{padding-left:5px;padding-right:5px}.dtab tr>:nth-child(3),.dtab tr>:nth-child(4),.jbt tr>:nth-child(3),.jbt tr>:nth-child(4){display:none}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:10px 0}
@@ -371,7 +383,7 @@ div:has(>table.ltab){container-type:inline-size}@container (max-width:640px){.lt
 .upTh.taken img{opacity:.45}.upTh .tk{position:absolute;left:0;right:0;bottom:0;padding:1px 0;font-size:11px;font-weight:600;background:var(--ok);color:var(--on-accent,#fff);text-align:center}
 .upTh.vid:before{content:"▶";position:absolute;left:6px;top:5px;font-size:12px;color:#fff;text-shadow:0 0 3px #000}
 .tile.full b{color:var(--err)}
-.upBar{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:14px -4px 0;padding:10px 4px;border-top:1px solid var(--line);background:var(--card)}.upBar .n{flex:1}.upBar .br{flex-basis:100%;height:0}.upBar .danger{margin-left:auto}
+.upBar{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:14px -4px 0;padding:10px 4px;border-top:1px solid var(--line);background:var(--card)}.upBar .n{flex:1}.upBar .br{flex-basis:100%;height:0}.upBar .br~*{flex:1 1 0;min-width:max-content;text-align:center}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:left;font-size:13px;color:var(--muted)}.tile b{display:block;font-size:22px;color:var(--fg)}
 .tile.exp b{color:var(--err)}.tile.soon b{color:var(--warn)}
 .tile.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}.fchip:disabled{opacity:.45;cursor:default}
@@ -477,7 +489,7 @@ a.famRow:hover,a.famRow:focus-visible{border-color:var(--accent)}.famRow.on{bord
 <section class="box" id="box_up"><div class="boxHead"><h2 class="boxTitle">Upload-Bereiche</h2><button id="tUp" class="paneBtn" onclick="view('uploads',1)" title="Upload-Bereiche öffnen" aria-label="Upload-Bereiche öffnen">&gt;</button><p class="boxSum muted" id="sumUp">Gäste laden Fotos und Videos per Link hoch</p></div></section>
 <section class="box" id="box_galerie"><div class="boxHead"><h2 class="boxTitle">Öffentliche Galerie</h2><button id="tGl" class="paneBtn" onclick="view('galerie',1)" title="Öffentliche Galerie öffnen" aria-label="Öffentliche Galerie öffnen">&gt;</button><p class="boxSum muted" id="sumGl">Public-Alben für alle sichtbar</p></div></section>
 <section class="box" id="box_anfragen"><div class="boxHead"><h2 class="boxTitle">Anfragen <span id="ctPill" class="ctPill" hidden></span></h2><button id="tCtR" class="paneBtn" onclick="view('anfragen',1)" title="Anfragen öffnen" aria-label="Anfragen öffnen">&gt;</button><p class="boxSum muted" id="sumCtR">Wer Zugang möchte, aus allen Apps</p></div></section>
-<section class="box" id="box_kontakte"><div class="boxHead"><h2 class="boxTitle">Kontakte</h2><button id="tCt" class="paneBtn" onclick="view('kontakte',1)" title="Kontakte öffnen" aria-label="Kontakte öffnen">&gt;</button><p class="boxSum muted" id="sumCt">Adressbuch für alle Apps</p></div></section>
+<section class="box" id="box_kontakte"><div class="boxHead"><h2 class="boxTitle">Kontakte und Gruppen</h2><button id="tCt" class="paneBtn" onclick="view('kontakte',1)" title="Kontakte und Gruppen öffnen" aria-label="Kontakte und Gruppen öffnen">&gt;</button><p class="boxSum muted" id="sumCt">Adressbuch für alle Apps</p></div></section>
 <h2 class="leftGrp">Hilfe</h2>
 <section class="box" id="box_hilfe"><div class="boxHead"><h2 class="boxTitle">Hilfe</h2><a id="tHelp" class="paneBtn" href="https://help.immich.happy-pc.ch/de/smart-albums/ueberblick" target="_blank" rel="noopener" title="Hilfe öffnen (neuer Tab)" aria-label="Hilfe öffnen (neuer Tab)">↗</a><p class="boxSum muted" id="sumHelp">Anleitungen auf der Hilfe-Seite, im neuen Tab</p></div></section>
 <h2 class="leftGrp">System</h2>
@@ -624,8 +636,8 @@ a.famRow:hover,a.famRow:focus-visible{border-color:var(--accent)}.famRow.on{bord
 <div class="ctTop"><input id="ctRq" type="search" placeholder="Anfragen suchen" aria-label="Anfragen suchen" oninput="ctReqList()"></div>
 <div id="ctBrandF"></div><div id="ctReq"><p class="muted">Wird geladen…</p></div></div>
 <div id="ctV" style="display:none"><p class="muted" style="margin:0 0 10px">Kontakte aller Apps an einem Ort. Smart ist die Drehscheibe: Änderungen hier gehen an alle verbundenen Apps. Wer Zugang möchte, steht unter «Anfragen» und kommt erst beim Freigeben hierher.</p>
-<div class="ctTop"><input id="ctQ" type="search" placeholder="Kontakte suchen" aria-label="Kontakte suchen" oninput="ctList()"><button class="addB" type="button" onclick="ctNew()">+ Kontakt</button></div>
-<div id="ctList"><p class="muted">Wird geladen…</p></div><p class="muted" id="ctSync" style="font-size:13px"></p></div>
+<div id="ctImp"></div><div class="seg" id="ctTabs" role="radiogroup" aria-label="Ansicht" style="margin:0 0 10px"><button type="button" role="radio" aria-checked="true" class="on" data-v="k" onclick="ctTab('k')">Kontakte</button><button type="button" role="radio" aria-checked="false" data-v="g" onclick="ctTab('g')">Gruppen</button></div>
+<div id="ctList"><p class="muted">Wird geladen…</p></div><div id="ctGrpList" hidden></div><p class="muted" id="ctSync" style="font-size:13px"></p></div>
 <div id="kioskV" style="display:none"><p class="muted" style="margin:0 0 10px">Kioske laufen getrennt von Smart. Smart fragt sie ab, der Kiosk sieht nichts von Smart. Kiosk anklicken: Verbindung, Jobs, Zahlen, Pausieren.</p>
 <div id="kioskPromoErr"></div><div style="overflow-x:auto" id="kioskTab"><table class="ltab kiT"><thead><tr><th>Name</th><th>Typ</th><th>Status</th><th>Letzter Zugriff</th><th></th></tr></thead>
 <tbody id="kioskList"><tr><td colspan="5" class="muted">Wird geladen…</td></tr></tbody></table></div>
@@ -714,12 +726,10 @@ a.famRow:hover,a.famRow:focus-visible{border-color:var(--accent)}.famRow.on{bord
 <div id="nlAnon" hidden><p class="muted" style="margin:8px 0">Ein Link ohne Person: anonym, erscheint auf keiner Übersicht. Wer den Link hat, sieht das Album. Ändern lässt er sich unter Geteilte Links.</p></div>
 <label>Link-Einstellungen</label>
 <div class="swCol"><label class="swRow"><span>Download erlauben</span><input type="checkbox" class="sw" role="switch" id="nlDl"></label><label class="swRow"><span>Metadaten anzeigen</span><input type="checkbox" class="sw" role="switch" id="nlMeta" checked></label></div>
-<div class="row"><div style="flex:1;min-width:160px"><label>Gültig ab</label><input id="nlFrom" type="date" onchange="durSet('nlDur','nlExp','nlFrom')"></div>
-<div style="flex:1;min-width:200px"><label>Gültig bis</label><select id="nlDur" onchange="durSet('nlDur','nlExp','nlFrom')"><option value="0">Heute</option><option value="1">bis Morgen</option><option value="7" selected>7 Tage</option><option value="30">30 Tage</option><option value="60">60 Tage</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="">unbegrenzt</option><option value="x">bis Datum…</option></select></div>
-<div style="flex:1;min-width:200px"><label aria-hidden="true">&nbsp;</label><input id="nlExp" type="date" aria-label="Gültig bis (Datum)" oninput="$('nlDur').value=this.value?'x':''"></div></div>
+<div class="row" style="align-items:flex-start"><div style="flex:1;min-width:160px"><label>Gültig ab</label><input id="nlFrom" type="date" onchange="durSet('nlDur','nlExp','nlFrom')"></div>
+<div style="flex:1;min-width:200px"><label>Gültig bis</label><select id="nlDur" onchange="durSet('nlDur','nlExp','nlFrom')"><option value="0">Heute</option><option value="1">bis Morgen</option><option value="7" selected>7 Tage</option><option value="30">30 Tage</option><option value="60">60 Tage</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="">unbegrenzt</option><option value="x">bis Datum…</option></select><label for="nlExp">Letzter Tag</label><input id="nlExp" type="date" oninput="$('nlDur').value=this.value?'x':''"></div></div>
 <p id="nlPwFix" class="muted" hidden></p><div id="nlPwBox"><label id="nlPwL">Passwort (optional)</label><input id="nlPw" type="password" autocomplete="new-password" placeholder="leer = ohne Passwort"></div>
 <p id="nlErr" class="err"></p>
-<div class="btnRow" style="justify-content:flex-start;margin:4px 0 10px"><button class="pri" id="nlBtn" type="button" onclick="act(nlSave)">Links erstellen</button></div>
 <dl class="abKv kvW" id="nlRes" hidden></dl>
 </div>
 </div>
@@ -831,15 +841,19 @@ function busyEnd(write,ok){if(write){BUSY.w--;if(!ok)BUSY.bad=true}
     clearInterval(BUSY.tick);BUSY.tick=null;BUSY.msg='';BUSY.btns.forEach(b=>{b.classList.remove('busy');b.disabled=false});BUSY.btns.clear();
     if(BUSY.bad)$('toast').className='';else if(!toast.own)toast('✓ Erledigt','ok',2000);toast.own=false},400)}
 async function j(url,opt={}){const write=(opt.method||'GET')!=='GET'&&!opt.quiet;busyStart(write);let ok=false;
-  try{const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opt});const t=await r.json().catch(()=>({}));
+  try{const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opt}).catch(e=>{e.lost=true;throw e});const t=await r.json().catch(()=>({}));
     if(r.status===401&&t.login){location.replace(t.login+(t.login==='/login'?location.hash:''));throw new Error('Bitte neu anmelden')}   // Sitzung abgelaufen
-    if(!r.ok)throw new Error(t.error||r.status);ok=true;
+    if(!r.ok)throw Object.assign(new Error(t.error||r.status),{lost:!t.error&&(r.status===502||r.status===504)});ok=true;  // lost: Antwort kam nicht an (Proxy, Abbruch), die Aktion lief vielleicht
     return t}
   finally{busyEnd(write,ok)}}
+// Link anlegen ohne Antwort (1.0.240): safe = Album-Link mit Person, ein zweiter Klick liefert den bestehenden
+const linkErr=(e,safe)=>!e.lost?e.message:safe?'Keine Antwort vom Server. Der Link besteht vielleicht schon. Die Freigaben werden neu geladen, nochmals erstellen legt keinen zweiten an.'
+  :'Keine Antwort vom Server. Der Link besteht vielleicht schon. Bitte zuerst in der Liste der Links nachsehen, sonst entsteht ein zweiter.';
+const linkErrH=(e,safe)=>`<span${e.lost?' class="lost"':''}>${esc(linkErr(e,safe))}</span>`;  // ungewiss = Warnfarbe, Rot bleibt für echte Fehler
 async function act(f){try{await f()}catch(e){note('Fehler: '+e.message)}}
 // Name aus Immich, sonst der in der Regel gespeicherte (Person gelöscht/ausgeblendet)
 const pname=id=>(PEOPLE.find(p=>p.id===id)||{}).name||NAMES[id]||'?';
-const thumb=id=>`/api/people/${id}/thumb`;
+const thumb=id=>`/api/people/${id.startsWith('ct:')?ctX(id.slice(3)).face:id}/thumb`;  // «ct:<Kontakt>»: Blatt einer Gruppe aus Kontakten
 
 async function load(){
   try{[PEOPLE,USERS]=await Promise.all([j('/api/people'),j('/api/users?owner=1')])}catch(e){$('info').innerHTML=`<span class="err">Immich nicht erreichbar: ${esc(e.message)}</span>`}
@@ -1155,7 +1169,7 @@ function feActs(k,x,par,neg){const E=FE[k],id=feId(x),g=isG(x),b=(t,fn,o='')=>`<
     +(k==='pg'?'':neg?b('Wieder mit',`feNeg('${k}',${id})`):b('Als «ohne»',`feNeg('${k}',${id})`,one?`disabled title="${FE_ONE}"`:''))
     +b(g?'Klammer löschen':'Entfernen',`feDel('${k}',${id})`,'class="danger"')+'</div>'}
 // ---- Änderungen
-const feBl=k=>k==='pg'?[PGB,'pgpick']:state.sa?[QB,'sa']:state.st?[TB,'stfe']:[AB,'formel'];
+const feBl=k=>k==='pg'?[PG.cur&&PG.cur.ct?CTB:PGB,'pgpick']:state.sa?[QB,'sa']:state.st?[TB,'stfe']:[AB,'formel'];
 function feChanged(k){k==='pg'?pgChanged():ruleChanged()}
 function feTidy(k){const keep=FE[k].pick&&FE[k].pick.g;let ch=false;
   (function t(g){for(const a of [g.items,feW(g)])for(let i=a.length;i--;){const x=a[i];if(!isG(x))continue;t(x);if(!x.items.length&&!feW(x).length&&x!==keep){a.splice(i,1);ch=true}}})(feRoot(k));return ch}
@@ -1386,8 +1400,8 @@ async function save(){
     enabled:$('fEnabled').checked,users,userNames:Object.fromEntries(users.map(u=>[u.userId,(USERS.find(x=>x.id===u.userId)||{}).name])),
     cover:state.cover};
   const sb=$('saveBtn'),sid=cur?cur.id:null;sb.disabled=true;$('dlgErr').textContent='';
-  try{const r=await j(cur?`/api/defs/${cur.id}`:'/api/defs',{method:cur?'PUT':'POST',body:JSON.stringify(body)});if(!sid)umTrack('Erstellt',{quelle:'app'});AB.close(AB.level('edit'));await refresh();
-    if(SHAFTER)await shAfterSave(sid||r.id)}
+  try{const r=await j(cur?`/api/defs/${cur.id}`:'/api/defs',{method:cur?'PUT':'POST',body:JSON.stringify(body)});if(!sid)umTrack('Erstellt',{quelle:'app'});const bk=AB.back;AB.close(AB.level('edit'));await refresh();
+    if(SHAFTER)await shAfterSave(sid||r.id,bk);else if(bk&&AB.back===bk&&!AB.count)await AB.goBack()}
   catch(e){$('dlgErr').textContent=e.message}finally{sb.disabled=false}
 }
 // Titelbild: Fotos der Regel seitenweise zeigen, Klick wählt
@@ -1414,7 +1428,7 @@ async function syncAll(){await act(()=>j('/api/sync',{method:'POST'}));refresh()
 
 const menuOf=v=>admOn(v)?'admin':null;
 const VIEWS={start:['home','tSt','Start'],alben:['albums','tAlb','Smart-Alben'],pgroups:['pgView','tPg','Personen-Gruppen'],
-  empfaenger:['rcpt','tRc','Personen'],teilen:['share','tSh','Alben verwalten'],tags:['tagsV','tTag','Tags'],folders:['foldersV','tFd','Ordnerstruktur'],links:['slView','tLk','Geteilte Links'],zips:['zipV','tZip','ZIP-Downloads'],uploads:['upV','tUp','Upload-Bereiche'],galerie:['gal','tGl','Öffentliche Galerie'],einstellungen:['set','tSet','Einstellungen'],creator:['acView','acBtn','Album Creator'],jobs:['jobs','tJob','Jobs'],kioske:['kioskV','tKio','Kioske'],anfragen:['ctRV','tCtR','Anfragen'],kontakte:['ctV','tCt','Kontakte'],protokoll:['protokoll','tLog','Protokoll'],statistik:['stats','tStat','Statistik'],board:['boardV','tBoard','Board'],changelog:['clView','tCl','Changelog'],about:['about','tAb','Über'],family:['family','familyBtn','Andere Dienste']};
+  empfaenger:['rcpt','tRc','Personen'],teilen:['share','tSh','Alben verwalten'],tags:['tagsV','tTag','Tags'],folders:['foldersV','tFd','Ordnerstruktur'],links:['slView','tLk','Geteilte Links'],zips:['zipV','tZip','ZIP-Downloads'],uploads:['upV','tUp','Upload-Bereiche'],galerie:['gal','tGl','Öffentliche Galerie'],einstellungen:['set','tSet','Einstellungen'],creator:['acView','acBtn','Album Creator'],jobs:['jobs','tJob','Jobs'],kioske:['kioskV','tKio','Kioske'],anfragen:['ctRV','tCtR','Anfragen'],kontakte:['ctV','tCt','Kontakte und Gruppen'],protokoll:['protokoll','tLog','Protokoll'],statistik:['stats','tStat','Statistik'],board:['boardV','tBoard','Board'],changelog:['clView','tCl','Changelog'],about:['about','tAb','Über'],family:['family','familyBtn','Andere Dienste']};
 // Ansicht als Panel rechts der Boxen. view(null) schliesst es; user=1 heisst: per Klick geöffnet (auch auf dem Handy)
 let VIEW=null;
 // Hilfe auf der Hilfe-Seite (1.0.152), in der Sprache der App; ersetzt die interne Hilfe
@@ -1478,11 +1492,12 @@ async function hpjJob(k){view('jobs');let r=null;try{r=await j('/api/jobs',{quie
   if(!r||!(r.jobs||[]).some(x=>x.key===k))return;for(let n=0;!HPJ&&n<30;n++)await new Promise(f=>setTimeout(f,200));
   if(HPJ&&VIEW==='jobs')HPJ.open('det','smart',k)}
 function viewUrl(u){if(location.pathname+location.hash===u)return;history[HISTPUSH?'pushState':'replaceState'](null,'',u)}
-function view(v,user,pop){
+function view(v,user,pop,noRet){
   if(user&&v==='admin'&&admOn(VIEW))v=null;  // Box «Administration» nochmals: alles zu
   if(v!=='jobs')hpjHide();
   // Wechsel oder Schliessen (auch erneuter Klick auf >): offene Detail-Panels mit zu (1.0.86)
-  if(v!==VIEW||user)closeBlades();
+  const org=user||pop||noRet||!VIEW||!v||v===VIEW||v==='admin'||ADMV.has(v)?null:retSnap();
+  if(v!==VIEW||user)closeBlades();RETP=org;
   if(v===null||(user&&v===VIEW)){VIEW=null;$('viewPanel').hidden=true;if(!pop)viewUrl(location.pathname+'#-');umPage('');
     for(const [,t] of Object.values(VIEWS))$(t)?.classList.remove('on');admShow();crumbsTop();return}
   if(v==='admin'){VIEW=v;$('viewPanel').hidden=true;if(!pop)viewUrl(location.pathname+'#admin');umPage('admin');
@@ -1872,7 +1887,7 @@ ${k.fails&&e&&k.status!=='offline'?`<p class="muted kimore">Letzter Versuch fehl
 <h3>Bearbeiten</h3><label for="kiEN">Name</label><input id="kiEN" type="text" maxlength="80" value="${esc(k.name)}"><label for="kiEU">Interne Adresse</label><input id="kiEU" type="url" spellcheck="false" autocomplete="off" value="${esc(k.url)}">
 <label for="kiEA">Admin-Adresse</label><input id="kiEA" type="url" spellcheck="false" autocomplete="off" placeholder="http://10.0.0.20:8121/admin" value="${esc(k.adminUrl||'')}">
 ${kPromoHtml(k.type,k.publicUrl,k.promo,'kiEK')}</div>`,
-    {level:0,kicker:`Kiosk · ${k.typeLabel}`,okRight:true,onClose:()=>{KIOSK_SEL=null;KDET=null;kioskList()},
+    {level:0,kicker:`Kiosk · ${k.typeLabel}`,onClose:()=>{KIOSK_SEL=null;KDET=null;kioskList()},
      acts:`<button type="button" onclick="act(kioskTest)"${k.paused?' disabled':''}>Verbindung testen</button><button type="button" onclick="act(kioskKeyNew)">Schlüssel neu erzeugen</button><button type="button" onclick="act(kioskPause)">${k.paused?'Fortsetzen':'Pausieren'}</button><button class="danger" type="button" onclick="act(kioskDel)">Entfernen</button><button class="pri" type="button" onclick="act(kioskSave)">Speichern</button>`});
   kNoTr();KIOSK_SEL=id;kioskList()}
 const kNoTr=()=>{const h=KB.body('kiosk')?.closest('.blade')?.querySelector('.bladeHd h3');if(h)h.setAttribute('translate','no')};
@@ -1894,15 +1909,15 @@ let CTW={},CT={items:[],fields:[],sync:{}},CTR=[],CTH={brand:'smart',brands:[],l
 const CT_ERR={required:'Pflichtfeld',email:'E-Mail ungültig',emailTaken:'Diese E-Mail gibt es schon',phone:'Telefonnummer ungültig',
   birth:'Datum als 17.5.1966 oder 17.5.',contactBlocked:'Kontakt ist gesperrt',requestDone:'Anfrage ist schon entschieden',
   requestStep:'Dieser Schritt geht hier nicht',state:'Zustand ungültig',scope:'Sperre ungültig',notFound:'Nicht gefunden',tooLong:'Zu lang'};
-const CT_LBL={first:'Vorname',last:'Nachname',email:'E-Mail',phone:'Telefon',lang:'Sprache',birth:'Geburtstag',note:'Notiz'};
 // Fehler von /api/contacts: Code aus contacts.py in Klartext (j() gibt nur error weiter)
 const ctMsg=e=>CT_ERR[e&&e.message]||(e&&e.message)||'Fehler';
 const ctBrand=b=>CTH.labels[b]||b;
 function ctOpenTxt(o){return o===1?'1 Anfrage offen':`${o} Anfragen offen`}
 function ctLogo(b){const s=(FAMILY&&FAMILY.services||[]).find(x=>x.id===b);
   return s&&s.url?`<img class="ctLogo" src="${esc(s.url)}/brand/favicon-${esc(b)}.png" alt="" onerror="this.remove()">`:''}
-const ctIni=c=>esc(((c.first||'')[0]||'')+((c.last||'')[0]||'')||'?').toUpperCase();
-const ctName=c=>`${c.first||''} ${c.last||''}`.trim()||c.email||'?';
+const ctIni=c=>esc(hpContacts.initials(c));
+// Anzeigename (nur Smart-Album), sonst «Vorname Nachname»
+const ctName=c=>ctX(c.id).name||hpContacts.name(c);
 function ctAgo(ms){if(!ms)return'';const m=Math.round((Date.now()-ms)/6e4);
   return m<1?'gerade eben':m<60?`seit ${m} Min.`:m<1440?`seit ${Math.round(m/60)} Std.`:`seit ${Math.round(m/1440)} Tagen`}
 const ctSt=c=>(c.state||{}).v||'active',ctRSt=r=>(r.state||{}).v||'open';
@@ -1920,8 +1935,8 @@ function ctRChip(r){const v=ctRSt(r),st=r.state||{};
 const ctDups=()=>{const n={};for(const c of ctReals()){const e=ctMail(c);if(e)n[e]=(n[e]||0)+1}return n};
 const ctInv=r=>CTR.filter(x=>x.contact===r.contact&&x.brand===r.brand&&x.id!==r.id&&['released','done'].includes(ctRSt(x))).length;
 async function ctLoad(quiet){const o=quiet===true?{quiet:true}:undefined;
-  const [a,b,h]=await Promise.all([j('/api/contacts',o),j('/api/contacts/requests',o),j('/api/contacts/hub',o)]);
-  CT=a;CTR=b.items||[];CTH=h;ctList();ctWishes()}
+  const [a,b,h,s]=await Promise.all([j('/api/contacts',o),j('/api/contacts/requests',o),j('/api/contacts/hub',o),j('/api/contact-smart',o)]);
+  CT={...a,loaded:true};CTS=s;CTR=b.items||[];CTH=h;ctList();ctWishes();if(quiet!==true)ctImpHint()}
 // Bezeichnungen der Wünsche kommen von den Apps; fehlt eine Antwort, bleibt das Kürzel stehen
 async function ctWishes(){if(!CTR.length)return;let w;try{w=(await j('/api/contacts/wishes',{quiet:true})).brands||{}}catch(e){return}
   if(JSON.stringify(w)===JSON.stringify(CTW))return;CTW=w;ctList();ctReqWish()}
@@ -1937,11 +1952,11 @@ const ctMail=c=>String((c&&c.email)||'').trim().toLowerCase();
 const ctByMail=(m,not)=>m?ctReals().find(c=>ctMail(c)===m&&c.id!==not):undefined;
 const ctOfReq=r=>{const c=CT.items.find(x=>x.id===r.contact);return c?ctReal(c)?c:ctByMail(ctMail(c)):undefined};
 const ctOpenReq=cid=>CTR.find(r=>r.contact===cid&&ctRSt(r)==='open');
-// Boxen «Anfragen» (Pill mit Anzahl) und «Kontakte» unter «Verwalten»
-function ctBox(){const n=ctReals().length,o=CTR.filter(r=>ctRSt(r)==='open').length,p=$('ctPill');
+// Boxen «Anfragen» (Pill mit Anzahl) und «Kontakte und Gruppen» unter «Verwalten»
+function ctBox(){const n=ctAll().length,g=CTS.groups.length,o=CTR.filter(r=>ctRSt(r)==='open').length,p=$('ctPill');
   if(p){p.hidden=!o;p.textContent=o}
   const q=$('sumCtR');if(q)q.textContent=o?ctOpenTxt(o):'Keine offenen Anfragen';
-  const s=$('sumCt');if(s)s.textContent=n===1?'1 Kontakt':n?`${n} Kontakte`:'Adressbuch für alle Apps'}
+  const s=$('sumCt');if(s)s.innerHTML=n||g?`<span>${plural(n,'Kontakt','Kontakte')}</span>${g?` · <span>${plural(g,'Gruppe','Gruppen')}</span>`:''}`:'Adressbuch für alle Apps'}
 // Ansicht «Anfragen»: offene zuerst, darunter die entschiedenen
 function ctReqList(){const el=$('ctReq');if(!el)return;const q=($('ctRq').value||'').trim().toLowerCase();
   // Markenfilter (GD 8a): Alle und jede Marke mit Anfragen
@@ -1956,86 +1971,504 @@ function ctReqList(){const el=$('ctReq');if(!el)return;const q=($('ctRq').value|
   const grp=(t,L)=>L.length?`<div class="ctGrp"><h3>${t}</h3>${L.map(row).join('')}</div>`:'';
   el.innerHTML=!CTR.length?'<p class="muted">Noch keine Anfragen.</p>':!rq.length?'<p class="muted">Nichts gefunden.</p>'
     :grp('Offen',rq.filter(r=>ctRSt(r)==='open'))+grp('Entschieden',rq.filter(r=>ctRSt(r)!=='open'))}
-function ctList(){ctBox();ctReqList();const el=$('ctList');if(!el)return;
-  const q=($('ctQ').value||'').trim().toLowerCase(),dup=ctDups(),all=ctReals();
-  const cs=all.filter(c=>!q||ctName(c).toLowerCase().includes(q)||ctMail(c).includes(q));
-  el.innerHTML=!all.length?'<p class="muted">Noch keine Kontakte. Mit «+ Kontakt» anlegen, oder eine Anfrage freigeben.</p>'
-    :!cs.length?'<p class="muted">Nichts gefunden.</p>'
-    :cs.map(c=>`<div class="ctRow${c.id===CT_SEL?' on':''}" onclick="act(()=>ctOpen('${c.id}'))"><span class="ctIni">${ctIni(c)}</span><span class="ctMain"><b translate="no">${esc(ctName(c))}</b><small translate="no">${esc(c.email||'')}</small>${dup[ctMail(c)]>1?'<small class="ctDup">Diese E-Mail gibt es zweimal.</small>':''}</span>${ctChip(c)}</div>`).join('');
-  const sy=CTH.brands.length?CTH.brands.map(b=>`${ctBrand(b.brand)}: ${b.on===false?'Synchronisieren aus':!b.url?'keine interne Adresse':!b.last?'noch kein Hinweis':b.last.ok?'zuletzt erreicht '+kWhen(b.last.at):'nicht erreicht '+kWhen(b.last.at)}`).join(' · '):'Noch keine App verbunden. Einschalten unter Einstellungen, «Kontaktverwaltung synchronisieren».';
-  $('ctSync').textContent=sy}
-// Geburtstag: gespeichert als 1966-05-17 oder --05-17, gezeigt und getippt als 17.5.1966 oder 17.5.
-const ctBirth=v=>{const m=/^(\d{4}|-)-(\d\d)-(\d\d)$/.exec(v||'');return m?`${+m[3]}.${+m[2]}.${m[1]==='-'?'':m[1]}`:v||''};
-const ctBirthIso=t=>{const m=/^(\d{1,2})\.\s*(\d{1,2})\.?\s*(\d{4})?$/.exec(t.trim());
-  return m&&(!m[3]||/\.\s*\d{4}$/.test(t.trim()))?`${m[3]||'-'}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:t.trim()};
-// Reihenfolge im Formular: Name nebeneinander, Notiz zuletzt. has_overview wird nicht gezeigt, aber unverändert mitgeschickt.
-const CT_OPT=['phone','birth','note'],ctShown=()=>[...CT.fields.filter(f=>f!=='has_overview'&&f!=='note'),...CT.fields.filter(f=>f==='note')];
+// Felder, Prüfung und Geburtstag kommen aus contacts-ui.js; hier nur, was Smart dazugibt
+const ctBirth=hpContacts.birth,ctBirthIso=hpContacts.birthIso,ctShown=()=>hpContacts.shown(CT.fields);
 let CT_CUR=null;
-function ctFields(c,pre){CT_CUR=c;const one=f=>{const v=c[f],id=pre+f,l=`<span>${esc(CT_LBL[f]||f)}</span>${CT_OPT.includes(f)?' <span class="muted" style="font-weight:400">(freiwillig)</span>':''}`;
-  const inp=f==='lang'?`<select id="${id}"><option value="de"${v!=='en'?' selected':''}>Deutsch</option><option value="en"${v==='en'?' selected':''}>Englisch</option></select>`
-    :f==='note'?`<textarea id="${id}" maxlength="500">${esc(v||'')}</textarea>`
-    :`<input id="${id}" type="${f==='email'?'email':f==='phone'?'tel':'text'}" ${f==='birth'?'placeholder="z. B. 17.5.1966 oder 17.5." ':''}spellcheck="false" autocomplete="off" value="${esc(f==='birth'?ctBirth(v):v||'')}">`;
-  return `<div class="ctFld"><label for="${id}">${l}</label><span class="okc" id="${id}Ok" hidden>✓</span>${inp}<p class="err" id="${id}Err" hidden></p></div>`};
-  const fs=ctShown(),nm=fs.filter(f=>f==='first'||f==='last');
-  return `<div class="ctNm">${nm.map(one).join('')}</div>`+fs.filter(f=>!nm.includes(f)).map(one).join('')}
-const ctVals=pre=>Object.fromEntries(CT.fields.map(f=>{const e=$(pre+f);return [f,!e?(CT_CUR||{})[f]:f==='birth'?ctBirthIso(e.value):e.value]}));
-function ctFieldErr(pre,e){const b=e.body||{},el=$(pre+(b.field||''));CT.fields.forEach(f=>{const x=$(pre+f+'Err');if(x)x.hidden=true});
-  const x=el&&$(pre+b.field+'Err');if(x){x.textContent=b.error==='tooLong'&&b.max?`Zu lang, höchstens ${b.max} Zeichen`:CT_ERR[b.error]||b.error;x.hidden=false;return true}return false}
+function ctFields(c,pre){CT_CUR=c;return hpContacts.fields(c,pre,{fields:CT.fields,ph:{email:'fehlt: ohne E-Mail kein Abgleich mit den Marken'}})}
+const ctVals=pre=>hpContacts.values(pre,CT.fields,CT_CUR),ctFieldErr=(pre,e)=>hpContacts.fieldError(pre,CT.fields,e.body||{},CT_ERR);
 // eigener Abruf statt j(): die Feldfehler (field, error) aus handle_admin brauchen den ganzen Körper
 async function ctSend(url,method,body){busyStart(true);let ok=false;
   try{const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const t=await r.json().catch(()=>({}));
     if(r.status===401&&t.login){location.replace(t.login+(t.login==='/login'?location.hash:''));throw new Error('Bitte neu anmelden')}
     if(!r.ok){const e=new Error(CT_ERR[t.error]||t.error||r.status);e.body=t;throw e}ok=true;return t}
   finally{busyEnd(true,ok)}}
-async function ctOpen(id){const c=await j(`/api/contacts/${id}`);if(VIEW!=='kontakte')view('kontakte');CTB.close(0);CT_SEL=id;
-  const mine=CTR.filter(r=>r.contact===id).sort((x,y)=>(y.created||0)-(x.created||0)),dup=ctDups()[(c.email||'').toLowerCase()]>1;
-  CTB.open('ct',ctName(c),`<div class="ctDet"><p id="ctTopSt" class="ctTopSt" hidden></p>${dup?'<p class="ctDup">⚠ Diese E-Mail gibt es zweimal. Zusammenführen kommt mit einer späteren Version.</p>':''}
-<h3>Angaben</h3>${ctFields(c,'ctE')}
-<div id="ctLock"></div>
-<h3>Anfragen</h3>${mine.length?mine.map(r=>`<div class="ctRow" onclick="act(()=>ctReqOpen('${r.id}'))"><span class="ctMain"><b>${ctLogo(r.brand)}<span>${esc(ctBrand(r.brand))}</span> · ${ctWishL(r)}</b><small>${esc(kWhen(r.created))}${r.reason?' · '+esc(r.reason):''}</small></span>${ctRChip(r)}</div>`).join(''):'<p class="muted">Keine Anfragen</p>'}
-<h3>Meine Daten</h3><p style="margin:0 0 6px">Der Kontakt liegt in: ${[ctBrand(CTH.brand)+' (Drehscheibe)',...CTH.brands.map(b=>ctBrand(b.brand))].map(esc).join(', ')}.</p>
-<p class="muted" style="font-size:13px">Angelegt ${esc(kWhen((c.state||{}).at)||'–')} · zuletzt geändert ${esc(kWhen(c.updated)||'–')} von ${esc(ctBrand(c.updated_by||''))}</p></div>`,
+// ---- Kontakte und Personengruppen in Smart-Album: gleiche Liste für beide (contacts-ui.js), Smart-Daten je Kontakt (Gesicht, Beziehungen,
+// Bild, Smart-Album, Code) liegen getrennt vom Adressbuch. Das Bild wird nur hier gesetzt; andere Marken können es höchstens anzeigen.
+let CTS={contacts:{},incomplete:[],groups:[]},CTG_SEL=null,CT_TAB='k',CT_L=null,CTG_L=null,CT_ALB={},CT_SHQ=false,CT_PEQ=false;
+const ctX=id=>CTS.contacts[id]||{},ctAll=()=>[...ctReals(),...CTS.incomplete.map(c=>({...c,inc:true}))];
+const ctBy=id=>ctAll().find(c=>c.id===id),ctgBy=id=>CTS.groups.find(g=>g.id===id);
+const ctAv=(c,s)=>av({label:ctName(c),pic:ctX(c.id).picUrl},s),ctgAv=(g,s)=>`<span class="ctgAv">${av({label:g.name,pic:g.picUrl},s)}</span>`;
+const ctDash='<span class="muted">–</span>',ctMiss=c=>!c.inc?'':!ctMail(c)?'E-Mail fehlt':'Nachname fehlt';
+const ctSaOf=s=>s.sa&&s.face?DEFS.find(d=>d.id===s.sa):null;
+const ctLiveN=p=>p&&!p.off?new Set(p.albums.filter(rcLive).map(a=>a.aid||a.lid||a.url)).size:0;
+const ctSaOn=(s,p)=>{const d=ctSaOf(s);return !!(d&&p&&!p.off&&p.albums.some(a=>a.aid===d.albumId&&rcLive(a)))};
+const ctPeN=id=>{const n=PG.counts&&PG.counts[id];return n==null?null:(+n).toLocaleString(LOC)};
+// Freigabedaten zum Code (Alben, Zeitraum, zuletzt aktiv) stehen in /api/share; nur laden, wenn es überhaupt Codes gibt
+// more = weitere Codes desselben Kontakts (aus «Personen» übernommen): Ihre Alben zählen mit, Passwort und Übersicht gehören dem ersten
+const ctShare=(code,more)=>{let p=code&&rcBy(code);const M=(more||[]).map(rcBy).filter(x=>x&&!x.off);if(!p)return null;
+  if(M.length)p={...p,albums:[...p.albums,...M.flatMap(x=>x.albums.map(a=>({...a,url:a.url||x.overview})))],last:[p,...M].reduce((a,x)=>x.last&&x.last>a?x.last:a,'')};return {...p,...rcStat(p,CT_ALB)}};
+// letzter Zugriff: Alben und Übersicht, dazu zugewiesene ZIP-Downloads und Upload-Bereiche
+const ctAcc=(p,L)=>[p&&p.last,...(L||[]).map(x=>x.last)].reduce((a,b)=>b&&b>a?b:a,'');
+const ctItems=()=>ctAll().map(c=>{const s=ctX(c.id),p=ctShare(s.code,s.more);return {...c,s,p,acc:ctAcc(p,s.links)}});
+const ctgItems=()=>CTS.groups.map(g=>{const p=ctShare(g.code,g.more);return {...g,p,acc:ctAcc(p,g.links)}});
+// Ablauf und Sperre stehen nur in der Link-Liste; ohne sie zählte ein abgelaufener Link als geteilt
+let CT_LKT=0;const ctLks=()=>{clearTimeout(CT_LKT);CT_LKT=setTimeout(async()=>{try{LK=await j('/api/links',{quiet:true})}catch(e){return}
+  if(VIEW==='kontakte')ctList()},150)};
+function ctNeed(){const S=Object.values(CTS.contacts);
+  if(SH&&!LK)ctLks();
+  if(!SH&&!CT_SHQ&&(S.some(s=>s.code)||CTS.groups.some(g=>g.code))){CT_SHQ=true;loadShare().finally(()=>{CT_SHQ=false;if(SH)ctList()})}
+  if(!CT_PEQ&&S.some(s=>s.face)&&(!PEOPLE.length||!PG.counts)){CT_PEQ=true;
+    ctPeople().then(()=>ctList()).catch(()=>{})}}
+async function ctPeople(){if(!PEOPLE.length)PEOPLE=await j('/api/people',{quiet:true});if(!PG.counts)PG.counts=await j('/api/people/counts',{quiet:true}).catch(()=>({}))}
+const ctLastCol={k:'last',t:'Letzter Zugriff',cls:'nw hxs',desc:true,val:c=>c.acc,html:c=>c.acc?deD(c.acc):'<span class="muted">nie</span>'};
+const ctCols=[
+  {k:'name',t:'Name',val:c=>norm(ctName(c)),html:c=>`<div class="rcN">${ctAv(c,32)}<span><b translate="no">${esc(ctName(c))}</b>${c.email?`<small class="muted" translate="no">${esc(c.email)}</small>`:'<small class="muted">nur in Smart-Album</small>'}${c.dup?'<small class="ctDup">Diese E-Mail gibt es zweimal.</small>':''}${c.inc?`<span class="ctChip">${ctMiss(c)}</span>`:ctChip(c)}</span></div>`},
+  {k:'range',t:'Zeitraum',cls:'num hs nw',desc:true,val:c=>c.p&&c.p.end||'',html:c=>c.p&&esc(range(c.p))||ctDash},
+  {k:'count',t:'Fotos',cls:'num',desc:true,val:c=>c.p?c.p.count:0,html:c=>c.p&&c.p.count?(+c.p.count).toLocaleString(LOC):ctDash},
+  {k:'albums',t:'Alben',cls:'num',desc:true,val:c=>ctLiveN(c.p),html:c=>ctLiveN(c.p)||ctDash},
+  {k:'face',t:'Immich',cls:'hs',val:c=>c.s.face?'0'+norm(PNAME(c.s.face)):'1',html:c=>c.s.face?`✓ <span translate="no">${esc(PNAME(c.s.face))}</span>`:ctDash},
+  {k:'sa',t:'Smart-Album',cls:'hs',val:c=>{const d=ctSaOf(c.s);return d?'0'+norm(d.name):'1'},html:c=>{const d=ctSaOf(c.s);return d?`<span translate="no">${esc(d.name)}</span>`:ctDash}},
+  {k:'created',t:'Erstellt',cls:'hs nw lo',desc:true,val:c=>c.created||(c.state||{}).at||0,html:c=>{const v=c.created||(c.state||{}).at;return v?esc(new Date(v).toLocaleDateString(LOC)):ctDash}},
+  ctLastCol,
+  {k:'state',t:'Status',cls:'hs nw',val:c=>c.blocked?2:c.inc?1:0,html:c=>c.blocked?'<span class="mkSt off">gesperrt</span>':c.inc?'<span class="muted">unvollständig</span>':'aktiv'}];
+const ctPane={open:(title,html)=>CTB.open('ctflt',title,html,{level:0}),body:()=>CTB.body('ctflt')};
+// Offene Anfragen von Personen, die noch nicht in der Kontaktliste stehen
+function ctReqHint(){const ids=new Set(ctAll().map(c=>c.id)),n=CTR.filter(r=>ctRSt(r)==='open'&&!ids.has(r.contact)).length;
+  return n?`<div class="row" style="margin-top:10px"><span class="muted" style="flex:1">${n===1?'1 offene Anfrage von einer Person ohne Kontakt':`${n} offene Anfragen von Personen ohne Kontakt`}</span><button type="button" onclick="view('anfragen',1)">Anfragen öffnen</button></div>`:''}
+function ctLists(){if(CT_L)return;
+  CT_L=hpContacts.list({el:$('ctList'),key:'ctFlt',sort:'name',id:c=>c.id,name:ctName,cur:()=>CT_SEL,pane:ctPane,
+    items:()=>{const d=ctDups();return ctItems().map(c=>({...c,dup:d[ctMail(c)]>1}))},
+    search:c=>[ctName(c),c.first,c.last,c.email,c.phone,c.s.face?PNAME(c.s.face):'',c.p?c.p.albums.map(a=>a.title).join(' '):''].join(' '),
+    cols:ctCols,rowCls:c=>c.blocked?'off':'',placeholder:'Kontakt suchen…',add:{t:'+ Kontakt',run:()=>ctNew()},
+    empty:'Noch keine Kontakte. Mit «+ Kontakt» anlegen, oder eine Anfrage freigeben.',none:'Kein Kontakt gefunden.',filterTitle:'Kontakte filtern',filterNoun:'Kontakte',
+    chips:[['','alle'],['on','aktiv',c=>!c.blocked&&!c.inc],['off','gesperrt',c=>!!c.blocked],['inc','unvollständig',c=>!!c.inc],['req','offene Anfragen',c=>!!ctOpenReq(c.id)]],hint:k=>k==='req'?ctReqHint():'',
+    marks:[['birth','Geburtstag','mit Geburtstag','ohne Geburtstag',c=>!!c.birth],['phone','Telefon','mit Telefon','ohne Telefon',c=>!!c.phone],
+      ['email','E-Mail','mit E-Mail','ohne E-Mail',c=>!!c.email],['first','Vorname','mit Vorname','ohne Vorname',c=>!!c.first],['last','Nachname','mit Nachname','ohne Nachname',c=>!!c.last],['note','Notiz','mit Notiz','ohne Notiz',c=>!!c.note],
+      ['face','Immich-Person','mit Immich-Person','ohne Immich-Person',c=>!!c.s.face],['sa','Smart-Album','mit Smart-Album','ohne Smart-Album',c=>!!ctSaOf(c.s)],
+      ['sash','Smart-Album geteilt','Smart-Album geteilt','Smart-Album nicht geteilt',c=>ctSaOn(c.s,c.p)],['alb','Geteilte Alben','mit geteilten Alben','ohne geteilte Alben',c=>ctLiveN(c.p)>0],
+      ['pic','Profilbild','mit Profilbild','ohne Profilbild',c=>!!c.s.picUrl],['rel','Beziehung','mit Beziehung','ohne Beziehung',c=>Object.keys(c.s.rel||{}).length>0],
+      ['grp','Personengruppe','in einer Personengruppe','in keiner Personengruppe',c=>CTS.groups.some(g=>g.members.includes(c.id))],
+      ['act','Letzter Zugriff','schon geöffnet','noch nie geöffnet',c=>!!c.acc],['pw','Passwort','mit Passwort','ohne Passwort',c=>!!(c.p&&c.p.pw)],['req','Offene Anfrage','mit offener Anfrage','ohne offene Anfrage',c=>!!ctOpenReq(c.id)]],
+    acts:()=>[['share','Alben teilen…'],['group','Zu Gruppe hinzufügen…'],['block','Sperren'],['unblock','Sperre aufheben'],['export','Exportieren'],['del','Löschen']],
+    run:(k,rows)=>act(()=>ctBulk(k,rows)),open:id=>act(()=>CT_SEL===id?CTB.close(0):ctOpen(id))});
+  CTG_L=hpContacts.list({el:$('ctGrpList'),key:'ctgFlt',sort:'name',id:g=>g.id,name:g=>g.name,cur:()=>CTG_SEL,items:ctgItems,
+    search:g=>[g.name,...g.members.map(id=>ctName(ctBy(id)||{}))].join(' '),placeholder:'Gruppe suchen…',add:{t:'+ Gruppe',run:()=>ctgNew()},
+    empty:'Noch keine Personengruppen. Mit «+ Gruppe» beginnen.',none:'Keine Gruppe gefunden.',filterTitle:'Gruppen filtern',filterNoun:'Gruppen',pane:ctPane,chips:[['','alle']],
+    marks:[['act','Letzter Zugriff','schon geöffnet','noch nie geöffnet',g=>!!g.acc],['pw','Passwort','mit Passwort','ohne Passwort',g=>!!(g.p&&g.p.pw)]],
+    cols:[{k:'name',t:'Name',val:g=>norm(g.name),html:g=>`<div class="rcN">${ctgAv(g,32)}<span><b translate="no">${esc(g.name)}</b><small class="muted" translate="no">${esc(g.members.map(id=>{const c=ctBy(id);return c?ctX(id).name||c.first||ctName(c):''}).filter(Boolean).join(', '))}</small></span></div>`},
+      {k:'n',t:'Mitglieder',cls:'num',desc:true,val:g=>g.members.length,html:g=>g.members.length||ctDash},
+      {k:'rule',t:'Fotoauswahl',cls:'hs',val:g=>g.rule.items.length?0:1,html:g=>g.rule.items.length?'✓ Formel':ctDash},
+      {k:'albums',t:'Alben',cls:'num',desc:true,val:g=>ctLiveN(g.p),html:g=>ctLiveN(g.p)||ctDash},ctLastCol],
+    acts:()=>[['share','Alben teilen…'],['del','Löschen']],run:(k,rows)=>act(()=>ctgBulk(k,rows)),open:id=>act(()=>CTG_SEL===id?CTB.close(0):ctgOpen(id))})}
+function ctTab(t){if(CT_TAB===t)return;CTB.close(0);CT_TAB=t;ctList()}
+function ctList(){ctBox();ctReqList();const el=$('ctList');if(!el||!CT.loaded)return;ctLists();ctNeed();
+  CT_ALB=Object.fromEntries((SH&&SH.albums||[]).map(a=>[a.id,a]));
+  $('ctTabs').querySelectorAll('button').forEach(b=>{const on=b.dataset.v===CT_TAB;b.classList.toggle('on',on);b.setAttribute('aria-checked',on)});
+  el.hidden=CT_TAB!=='k';$('ctGrpList').hidden=CT_TAB!=='g';(CT_TAB==='k'?CT_L:CTG_L).draw();
+  const sy=CTH.brands.length?CTH.brands.map(b=>`${ctBrand(b.brand)}: ${b.on===false?'Synchronisieren aus':!b.url?'keine interne Adresse':!b.last?'noch kein Hinweis':b.last.ok?'zuletzt erreicht '+kWhen(b.last.at):'nicht erreicht '+kWhen(b.last.at)}`).join(' · '):'Noch keine App verbunden. Einschalten unter Einstellungen, «Kontaktverwaltung synchronisieren».';
+  $('ctSync').textContent=CT_TAB==='k'?sy:'';ctSmart();ctgSmart();ctHash()}
+// ---- Aktionen für mehrere
+const ctCode=async(kind,id)=>(await j(`/api/contact-${kind}/${id}/share`,{method:'POST'})).code;
+async function ctBulk(k,rows){const book=rows.filter(c=>!c.inc),ids=rows.map(c=>c.id);
+  if(k==='share'){const ok=rows.filter(c=>!c.blocked);if(ok.length<rows.length)toast('Gesperrte Kontakte werden übersprungen','ok',3000);if(!ok.length)return;
+    CTB.close(0);const codes=[];for(const c of ok)codes.push(await ctCode('smart',c.id));await loadShare();await ctLoad(true);rcShOpen(codes,0,CTB);return}
+  if(k==='group'){ctgAddOpen(ids);return}
+  if(k==='block'||k==='unblock'){const on=k==='block',L=book.filter(c=>!!c.blocked!==on);
+    if(!L.length){toast(on?'Nichts zu sperren. Unvollständige Kontakte lassen sich nicht sperren.':'Keine Sperre in der Auswahl','ok',3500);return}
+    if(on&&!await askBar(`${plural(L.length,'Kontakt','Kontakte')} für alle Apps sperren?`,{ok:'Sperren',danger:true}))return;
+    for(const c of L)await ctSend(`/api/contacts/${c.id}/disable`,'POST',{on,scope:'global'});
+    await ctLoad(true);toast(on?`✓ ${plural(L.length,'Kontakt','Kontakte')} gesperrt`:`✓ ${plural(L.length,'Sperre','Sperren')} aufgehoben`,'ok');return}
+  if(k==='export'){const out=[];for(const c of rows)out.push(await ctData(c));ctSave(out,'kontakte.json');return}
+  if(k==='del'){if(!await askBar(`${plural(rows.length,'Kontakt','Kontakte')} löschen? ${CT_DELT}`,{ok:'Löschen',danger:true}))return;
+    CTB.close(0);try{for(const c of rows)await ctDrop(c)}finally{CT_L.clear();await ctLoad()}
+    toast(`✓ ${plural(rows.length,'Kontakt','Kontakte')} gelöscht`,'ok')}}
+async function ctgBulk(k,rows){
+  if(k==='share'){CTB.close(0);const codes=[];for(const g of rows)codes.push(await ctCode('groups',g.id));await loadShare();await ctLoad(true);rcShOpen(codes,0,CTB);return}
+  if(k==='del'){const n=rows.reduce((s,g)=>s+(g.uses||0),0);
+    if(!await askBar(`${plural(rows.length,'Gruppe','Gruppen')} löschen? ${n?ctgUses(n)+' ':''}${CTG_DELT}`,{ok:'Löschen',danger:true}))return;
+    CTB.close(0);try{for(const g of rows)await j(`/api/contact-groups/${g.id}`,{method:'DELETE'})}finally{CTG_L.clear();await ctgAfter()}}}
+// ---- Prüfliste: Personen, Gruppen und Beziehungen aus «Personen» übernehmen. Vorschläge rechnet der Server, jede Wahl schickt sie neu hin.
+// Offene Entscheide stehen im Abschnitt zuoberst. Die Reihenfolge steht beim Öffnen fest, damit eine Zeile nach dem Entscheid an ihrem Platz bleibt.
+const CTI={n:0,items:[],contacts:[],ask:{},picks:{},on:{},run:0};
+const CTI_SEC=[['person','Personen'],['group','Personengruppen'],['faces','Gruppen aus Gesichtern'],['rel','Beziehungen'],['code','Alte Codes']];
+const CTI_F={first:'Vorname',last:'Nachname',email:'E-Mail',phone:'Telefon',birth:'Geburtstag',name:'Anzeigename',face:'Gesicht',sa:'Smart-Album',pic:'Profilbild'};
+const CTI_DONE={person:['Person','Personen'],code:['alter Code','alte Codes'],group:['Personengruppe','Personengruppen'],faces:['Gruppe aus Gesichtern','Gruppen aus Gesichtern'],rel:['Beziehung','Beziehungen'],left:['Eintrag bewusst nicht übernommen','Einträge bewusst nicht übernommen']};
+const CTI_GD={mail:'E-Mail, Telefon und Geburtstag bleiben nur unter «Personen»',face:'Die Verknüpfung mit dem Gesicht fällt weg, eine Gruppe hat keines',member:'Ist Mitglied einer Gruppe und fällt dort weg'};
+const ctImpOn=it=>it.ready&&(CTI.on[it.key]??!it.left),ctImpC=id=>CTI.contacts.find(c=>c.id===id)||{name:'?'};
+const ctImpN=()=>CTI.items.filter(ctImpOn).length,ctImpCl=c=>c.name+(c.email?` (${c.email})`:'');
+async function ctImpHint(){let r;try{r=await j('/api/contact-import?count=1',{quiet:true})}catch(e){return}CTI.n=r.open;ctImpHintH()}
+function ctImpHintH(){const n=CTI.n,el=$('ctImp');if(!el)return;el.innerHTML=n?`<div class="row" style="margin:0 0 10px"><span class="muted" style="flex:1">${n===1?'1 Eintrag aus «Personen» noch nicht übernommen':`${n} Einträge aus «Personen» noch nicht übernommen`}</span><button type="button" onclick="act(ctImpOpen)">${n===1?'1 Eintrag prüfen':`${n} Einträge prüfen`}</button></div>`:''}
+const ctImpPicks=()=>Object.fromEntries(CTI.items.map(it=>[it.key,{...CTI.picks[it.key],off:it.ready&&!ctImpOn(it)}]));
+async function ctImpOpen(){const r=await j('/api/contact-import');Object.assign(CTI,{items:r.items,contacts:r.contacts,faces_ok:r.faces_ok,picks:{},on:{},run:CTI.run+1,n:r.open});
+  CTI.ask=Object.fromEntries(r.items.map(it=>[it.key,!it.left&&!it.ready&&it.missing!=='wait']));ctImpHintH();
+  CTB.open('ctimp','Aus «Personen» übernehmen',`<p class="muted" style="margin-top:0">Klare Fälle sind angehakt. Übernommen wird nur, was angehakt ist. Codes, Links, Passwörter und Bilder bleiben, wie sie sind, und «Personen» zeigt weiterhin dieselben Daten.</p>${r.faces_ok?'':'<p class="muted">Immich ist nicht erreichbar, darum fehlen die Namen der Gesichter.</p>'}<div id="ctImpL"></div>`,
+    {level:0,done:'Abbrechen',okRight:true,acts:'<button type="button" class="pri" id="ctImpOk" onclick="act(ctImpDo)">Übernehmen</button>'});ctImpDraw()}
+async function ctImpCalc(){const run=++CTI.run,r=await j('/api/contact-import',{method:'POST',body:JSON.stringify({picks:ctImpPicks()})});
+  if(run!==CTI.run||!CTB.body('ctimp'))return;CTI.items=r.items;CTI.contacts=r.contacts;ctImpDraw()}
+function ctImpSet(i,to){const it=CTI.items[i],p=CTI.picks[it.key]=CTI.picks[it.key]||{};p.to=to;p.f={};if(it.left)CTI.on[it.key]=to!=='leave';return ctImpCalc()}
+function ctImpFld(i,f,v){const it=CTI.items[i],p=CTI.picks[it.key]=CTI.picks[it.key]||{};p.to=p.to||it.to;p.f={...p.f,[f]:v};return ctImpCalc()}
+function ctImpTick(i,on){CTI.on[CTI.items[i].key]=on;return ctImpCalc()}
+function ctImpOpt(it,o){const v=o.slice(o.indexOf(':')+1);
+  return o==='leave'||o==='skip'?'Nicht übernehmen':o==='new'?it.kind==='group'?'Neue Personengruppe':'Neuer Kontakt':o==='group'?'Als Personengruppe':o==='same'?'Ein Kontakt für alle'
+    :o.startsWith('keep:')?`Eigene Kontakte, gemeinsame Angaben bei ${(it.rows.find(r=>r.code===v)||{}).name}`:o.startsWith('c:')?`Zu Kontakt ${ctImpCl(ctImpC(v))}`:o.startsWith('g:')?`Zu Gruppe ${it.group_names[v]}`:REL[v]||v}
+// opts = Vorschläge, rest = übrige Kontakte; ohne Wahl steht «Bitte wählen…»
+function ctImpSel(i,it,opts,val,js,lab,rest,f=''){const seen=new Set(opts.map(o=>o.startsWith('c:')?o.slice(2):''));
+  const L=(rest||[]).filter(c=>!seen.has(c.id));
+  return `<select data-k="${i}/${esc(f)}" aria-label="${esc(lab)}" onchange="act(()=>${js})">${val?'':'<option value="" selected disabled>Bitte wählen…</option>'}${opts.map(o=>`<option value="${esc(o)}"${o===val?' selected':''}>${esc(ctImpOpt(it,o))}</option>`).join('')}${L.length?`<optgroup label="${T('Anderer Kontakt')}">${L.map(c=>`<option value="c:${c.id}"${val==='c:'+c.id?' selected':''}>${esc(ctImpCl(c))}</option>`).join('')}</optgroup>`:''}</select>`}
+const ctImpVal=(f,v)=>!v?'–':f==='pic'||f==='face'?`<img src="${esc(v)}" alt="" loading="lazy">`:`<span translate="no">${esc(f==='birth'?ctBirth(v):v)}</span>`;
+function ctImpSub(it){const S=[],alb=n=>`<span>${plural(n,'Album','Alben')}</span>`,no=s=>`<span translate="no">${esc(s)}</span>`,
+    two=(nm,L)=>{if(L.length)S.push(`${no(nm)} · ${L.map(alb).join(' + ')} · <span>hat schon eine eigene Übersicht, alle Links bleiben gültig</span>`)};
+  if(it.rows){const many=it.rows.length>1;
+    it.rows.forEach(r=>S.push([many?no(r.name):'',alb(r.albums),r.email?no(r.email):it.kind==='code'?'<span>ohne Angaben zur Person</span>':'<span>ohne E-Mail</span>'].filter(Boolean).join(' · ')));
+    if(many)S.push('<span>Mehrere Personen mit derselben E-Mail oder demselben Gesicht</span>');
+    it.hits.forEach(h=>S.push(`<span>${{email:'Gleiche E-Mail wie Kontakt',face:'Gleiches Gesicht wie Kontakt',name:'Gleicher Name wie Kontakt'}[h.why]}</span> ${no(ctImpC(h.id).name)}`));
+    new Set([it.to.startsWith('c:')&&it.to.slice(2),...it.hits.map(h=>h.id)].filter(Boolean)).forEach(id=>two(ctImpC(id).name,(ctImpC(id).codes||[]).map(c=>c.albums)));
+    if(it.guess)S.push('<span>Der Name klingt nach einer Gruppe</span>');
+    if(it.to==='group'){S.push('<span>Alben und Links bleiben, Mitglieder fügst du danach unter «Gruppen» hinzu</span>');it.group_drops.forEach(d=>S.push(`<span>${CTI_GD[d]}</span>`))}
+    if((it.incomplete||[]).length&&it.to!=='leave')S.push('<span>Unvollständig: bleibt nur in Smart-Album, bis E-Mail und Nachname da sind</span>');
+    (it.dropped||[]).forEach(d=>S.push(d==='email'?'<span>Die E-Mail gehört schon zu einem anderen Kontakt und fällt weg</span>':'<span>Das Gesicht gehört schon zu einem anderen Kontakt und fällt weg</span>'));
+    it.rows.forEach(r=>(r.odd||[]).forEach(o=>S.push(`<span>Ungültige Angabe, kommt in die Notiz:</span> ${no(o)}`)))}
+  if(it.kind==='group')S.push(`<span>${plural(it.members,'Mitglied','Mitglieder')}</span> · ${alb(it.albums)}`),it.options.filter(o=>o.startsWith('g:')).forEach(o=>two(it.group_names[o.slice(2)],it.group_albums[o.slice(2)]));
+  if(it.kind==='faces')S.push(`<span>${plural(it.faces.length,'Gesicht','Gesichter')}</span> · <span>Name und Formel bleiben</span>`);
+  if(it.kind==='rel'){if(it.options.length<2&&!it.bad)S.push(it.to==='skip'?'<span>Beide gehören zum selben Kontakt</span>':`<span>${REL[it.kinds[0]]||esc(it.kinds[0])}</span>`);
+    else if(!it.bad)S.push('<span>Verschieden eingetragen</span>');
+    (it.bad||[]).forEach(n=>S.push(`${no(n)} <span>ist kein einzelner Kontakt</span>`));
+    if(it.missing==='wait'&&it.wait.length)S.push(`<span>Wartet auf</span> ${no(it.wait.join(', '))}`)}
+  return S.map(s=>`<small>${s}</small>`).join('')}
+function ctImpFaces(i,it){return it.faces.map(x=>{const n=x.name||'Unbekanntes Gesicht',need=x.pick!=null,to=x.to&&ctImpC(x.to).name;
+  return `<div class="ctImpF"><span class="ctImpK"${x.name?' translate="no"':''}>${esc(n)}</span>${need?ctImpSel(i,it,x.options,x.pick,`ctImpFld(${i},'${esc(x.face)}',this.value)`,n,CTI.contacts.filter(c=>!c.face),x.face)
+    :`<span class="muted">${to?`<span>Kontakt</span> <span translate="no">${esc(to)}</span>`:x.wait?`<span>Wartet auf</span> <span translate="no">${esc(x.wait)}</span>`:'<span>kommt mit der Person</span>'}</span>`}</div>`}).join('')}
+function ctImpFields(i,it){const who=v=>v.by==='c'?'<span>Kontakt</span>':`<span translate="no">${esc((it.rows.find(r=>r.code===v.by)||{}).name||v.by)}</span>`;
+  return it.fields.map(x=>`<div class="ctImpF" role="radiogroup" aria-label="${CTI_F[x.f]}"><span class="ctImpK">${CTI_F[x.f]}</span><span class="ctImpR">${x.values.map(v=>`<label><input type="radio" name="ctImp${i}${x.f}" data-k="${i}/${x.f}/${esc(v.by)}"${x.pick===v.by?' checked':''} onchange="act(()=>ctImpFld(${i},'${x.f}','${esc(v.by)}'))"> <span>${ctImpVal(x.f,v.v)} <small class="muted">${who(v)}</small></span></label>`).join('')}</span></div>`).join('')}
+function ctImpRow(it){const i=CTI.items.indexOf(it),nm=it.name||(it.names||[]).join(' – '),gr=it.kind==='group'||it.kind==='faces';
+  const sel=it.kind==='faces'?'':it.kind==='rel'?it.options.length>1||it.bad?ctImpSel(i,it,it.options,it.to,`ctImpSet(${i},this.value)`,nm,it.swap?CTI.contacts:[]):''
+    :ctImpSel(i,it,it.options,it.to,`ctImpSet(${i},this.value)`,nm,it.kind==='group'?[]:CTI.contacts);
+  const chip=it.missing==='wait'?'wartet':!it.ready?'entscheiden':'';
+  return `<div class="ctRow ctBx ctImpB"><div class="ctImpT"><input type="checkbox" data-k="${i}" aria-label="${esc(nm)}: übernehmen"${ctImpOn(it)?' checked':''}${it.ready?'':' disabled'} onchange="act(()=>ctImpTick(${i},this.checked))">
+    ${it.kind==='rel'?'':gr?ctgAv({name:nm,picUrl:it.pic},32):av({label:nm,pic:it.pic},32)}<span class="ctMain"><b translate="no">${esc(nm)}</b>${ctImpSub(it)}</span>${chip?`<span class="ctChip">${chip}</span>`:''}${sel}</div>${it.kind==='faces'?ctImpFaces(i,it):ctImpFields(i,it)}</div>`}
+function ctImpDraw(){const el=$('ctImpL');if(!el)return;const a=document.activeElement,k=a&&el.contains(a)?a.dataset.k:null;
+  el.innerHTML=CTI_SEC.map(([s,t])=>{const A=CTI.items.filter(it=>it.kind===s),L=[...A.filter(it=>CTI.ask[it.key]),...A.filter(it=>!CTI.ask[it.key])];return L.length?`<div class="ctGrp"><h3>${t}</h3>${L.map(ctImpRow).join('')}</div>`:''}).join('')||'<p class="muted">Alles übernommen.</p>';
+  if(k!=null)[...el.querySelectorAll('[data-k]')].find(x=>x.dataset.k===k)?.focus({preventScroll:true});
+  const n=ctImpN(),b=$('ctImpOk');b.hidden=!n;b.textContent=`Übernehmen (${n})`}
+async function ctImpDo(){const L=CTI.items.filter(ctImpOn),n=L.length,s=L.reduce((x,it)=>x+(it.send||0),0);if(!n)return;
+  if(!await askBar(`${n===1?'1 Eintrag':`${n} Einträge`} übernehmen? Vorher wird eine Sicherung angelegt.${s?s===1?' 1 neuer Kontakt geht an die anderen Apps.':` ${s} neue Kontakte gehen an die anderen Apps.`:''}`,{ok:`Übernehmen (${n})`}))return;
+  const r=await j('/api/contact-import',{method:'POST',body:JSON.stringify({apply:true,picks:Object.fromEntries(L.map(it=>[it.key,{f:(CTI.picks[it.key]||{}).f||{},to:it.to}]))})});
+  if(SH)await loadShare();await ctLoad(true);await ctImpHint();ctImpRes(r)}
+function ctImpRes(r){const row=(b,s='')=>`<div class="ctRow ctBx"><span class="ctMain">${b}${s}</span></div>`,D=Object.entries(CTI_DONE).filter(([k])=>r.done[k]);
+  const ok=D.map(([k,t])=>row(`<b>${plural(r.done[k],t[0],t[1])}</b>`)).join(''),bad=r.failed.map(f=>row(`<b translate="no">${esc(f.name)}</b>`,`<small>${esc(f.msg)}</small>`)).join('');
+  const when=new Date().toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}),bk=row(`<b translate="no">${esc(r.backup)}</b>`,`<small><span translate="no">${esc(when)}</span> · <span>im Datenordner von Smart-Album</span></small>`);
+  CTB.open('ctimp','Aus «Personen» übernehmen',(ok?ctSec('Übernommen',ok):'')+(CTI.n?ctSec('Noch offen',row(`<b>${plural(CTI.n,'Eintrag','Einträge')}</b>`)):'')+(bad?ctSec('Nicht möglich',bad):'')+(r.backup?ctSec('Sicherung',bk):''),
+    {level:0,acts:CTI.n?'<button type="button" onclick="act(ctImpOpen)">Weiter prüfen</button>':null})}
+const CT_DELT='Kontakt und Anfragen verschwinden in allen Apps. Geteilte Links bleiben gültig und stehen weiter unter «Personen».';
+const CTG_DELT='Die Kontakte bleiben. Geteilte Links bleiben gültig und stehen weiter unter «Personen».';
+const ctgUses=n=>n===1?'Sie steckt in 1 Regel, die danach stoppt.':`Sie steckt in ${n} Regeln, die danach stoppen.`;
+const ctDrop=c=>j(c.inc?`/api/contact-smart/incomplete/${c.id}`:`/api/contacts/${c.id}`,{method:'DELETE'});
+async function ctData(c){const d=c.inc?{contact:CTS.incomplete.find(x=>x.id===c.id)}:await j(`/api/contacts/${c.id}/export`),s=CTS.contacts[c.id];
+  return s?{...d,smart:{...s,links:(s.links||[]).map(x=>({kind:x.kind,title:x.title})),relations:Object.entries(s.rel||{}).map(([id,k])=>({name:ctName(ctBy(id)||{}),kind:k})),groups:CTS.groups.filter(g=>g.members.includes(c.id)).map(g=>g.name)}}:d}
+function ctSave(d,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+// ---- gemeinsame Teile von Kontakt- und Gruppen-Detail
+const ctSec=(t,h,b='')=>`<div class="paneSection"><div class="row"><h4 style="margin:0;flex:1">${t}</h4>${b}</div>${h}</div>`;
+// Verknüpftes als Box: Bild, Name, Zusatz, dann [Ändern] oder [›] und [×] als gleich hohe Knöpfe
+const ctSq=(z,t,js)=>`<button type="button" class="ctSq" title="${t}" aria-label="${t}" onclick="event.stopPropagation();act(()=>${js})">${z}</button>`;
+const ctBx=(o)=>`<div class="ctRow ctBx${o.open?' go':''}${o.on?' on':''}"${o.open?` onclick="act(()=>${o.open})"`:''}>${o.img||''}<span class="ctMain"><b${o.tr?'':' translate="no"'}>${esc(o.name)}</b>${o.sub?`<small>${o.sub}</small>`:''}</span>${o.more||''}${o.open?ctSq('›','Öffnen',o.open):''}${o.del?ctSq('×',o.delT,o.del):''}</div>`;
+const ctBtn=(t,js,cls='')=>`<button type="button"${cls?` class="${cls}"`:''} onclick="act(()=>${js})">${t}</button>`;
+// Schritte: immer in derselben Reihenfolge, erledigte bleiben an ihrem Platz
+const ctStepsH=st=>`<h4>Schritte</h4><ol class="rcSteps">${st.filter(Boolean).map(([ok,t,b])=>`<li class="${ok?'ok':''}"><span class="mk">${ok?'✓':''}</span><span>${t}</span>${b||''}</li>`).join('')}</ol>`;
+// Reiter im Blade von Kontakt (ct) und Gruppe (ctg), Z1a: der letzte bleibt gemerkt und steht in der Adresse (#kontakte&tab=…)
+const CT_BT={ct:'ueb',ctg:'ueb'},ctTabB=(key,t)=>{const b=CTB.body(key);return b&&b.querySelector(`.ctTabs [data-t="${t}"]`)};
+const ctTabsH=(key,L)=>`<div class="ctTabs" role="tablist" onscroll="ctTabFade(this)" onkeydown="ctTabKey(event,'${key}')">${L.map(([t,n])=>`<button type="button" role="tab" id="ctT_${t}" data-t="${t}" aria-controls="ctP_${t}" onclick="ctGoTab('${key}','${t}')">${n}<span class="ctCnt" hidden></span></button>`).join('')}</div>${L.map(([t,,h])=>`<div class="ctPane" role="tabpanel" id="ctP_${t}" data-t="${t}" aria-labelledby="ctT_${t}" hidden>${h}</div>`).join('')}`;
+function ctGoTab(key,t=CT_BT[key]){const bd=CTB.body(key),b=ctTabB(key,t);if(!bd||!bd.querySelector('.ctTabs'))return;if(!b||b.hidden)t='ueb';
+  CT_BT[key]=t;bd.querySelectorAll('.ctTabs button').forEach(x=>{const on=x.dataset.t===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;if(on)x.scrollIntoView({block:'nearest',inline:'nearest'})});
+  bd.querySelectorAll('.ctPane').forEach(x=>x.hidden=x.dataset.t!==t);ctTabFade(bd.querySelector('.ctTabs'));ctHash()}
+// Verlauf am Rand zeigt, dass dort weitere Reiter liegen (1.0.241)
+function ctTabFade(el){if(!el)return;const r=el.scrollWidth-el.clientWidth-el.scrollLeft;el.style.setProperty('--fl',el.scrollLeft>2?'36px':'0px');el.style.setProperty('--fr',r>2?'36px':'0px')}
+window.addEventListener('resize',()=>document.querySelectorAll('.ctTabs').forEach(ctTabFade));
+function ctTabKey(e,key){const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(!d)return;e.preventDefault();
+  const L=[...e.currentTarget.querySelectorAll('button:not([hidden])')],n=L[(L.findIndex(x=>x.dataset.t===CT_BT[key])+d+L.length)%L.length];ctGoTab(key,n.dataset.t);n.focus()}
+function ctCnt(key,t,n,open){const s=ctTabB(key,t)?.querySelector('.ctCnt');if(s){s.hidden=!n;s.textContent=n||'';s.classList.toggle('open',!!open);ctTabFade(s.closest('.ctTabs'))}}
+function ctHash(){if(VIEW!=='kontakte')return;const t=CT_SEL?CT_BT.ct:CTG_SEL?CT_BT.ctg:'',u=location.pathname+'#kontakte'+(t&&t!=='ueb'?'&tab='+t:'');
+  if(location.pathname+location.hash!==u)history.replaceState(null,'',u)}
+const ctKpH=(key,L)=>`<div class="ctKp">${L.map(([n,l,t])=>`<button type="button" onclick="ctGoTab('${key}','${t}')"><b>${n}</b><small>${l}</small></button>`).join('')}</div>`;
+// Geteilte Alben: Status-Chip nur, wenn der Link nicht gültig ist
+const ctGetL=(p,g)=>p?p.albums.filter(a=>a.lid).map(a=>({a,p,g})):[],ctGetN=L=>new Set(L.filter(x=>!x.p.off&&rcLive(x.a)).map(x=>x.a.aid||x.a.lid)).size;
+const ctGetH=(L,via)=>L.map(({a,p,g})=>{const l=LK&&LK.links.find(x=>x.id===a.lid),st=p.off||l&&l.off?'deaktiviert':l&&l.expired?'abgelaufen':'';
+  const n=(CT_ALB[a.aid]||{}).count,u=esc(a.url||p.overview);
+  return `<div class="ctRow ctBx go" onclick="this.querySelector('a').click()"><span class="ctMain"><b translate="no">${esc(a.title)}</b><small>${[n==null?'':`<span>${+n===1?'1 Foto':`${(+n).toLocaleString(LOC)} Fotos`}</span>`,via?g?`<span>über Gruppe</span> <span translate="no">${esc(g.name)}</span>`:'<span>direkt</span>':'',!l||st?'':`<span>${l.expires?'bis '+deD(l.expires):'unbegrenzt'}</span>`].filter(Boolean).join(' · ')}</small></span>${st?`<span class="ctChip">${st}</span>`:''}<a class="btn ctSq" href="${u}" target="_blank" rel="noopener" title="Link öffnen" aria-label="Link öffnen" onclick="event.stopPropagation()">›</a></div>`}).join('')||'<p class="muted" style="margin:6px 0 0">Noch nichts geteilt.</p>';
+// Zugewiesene ZIP-Downloads und Upload-Bereiche: eigener Abschnitt pro Art, nur wenn es welche gibt. Zahl im Reiter: Alben und gültige Links
+const ctLnkL=(o,g)=>(o.links||[]).map(x=>({...x,g})),ctLnkN=L=>L.filter(x=>x.state==='on').length;
+const ctLnkH=(L,via)=>[['zip','ZIP-Downloads'],['upload','Upload-Bereiche']].map(([k,t])=>{const R=L.filter(x=>x.kind===k);
+  return R.length?ctSec(t,R.map(x=>ctBx({name:x.title,sub:[via?x.g?`<span>über Gruppe</span> <span translate="no">${esc(x.g.name)}</span>`:'<span>direkt</span>':'',x.state==='on'&&x.until?`<span>bis ${deD(x.until)}</span>`:''].filter(Boolean).join(' · '),
+    more:x.state==='on'?'':`<span class="ctChip">${LPS[x.state]}</span>`,open:`ctLnkOpen('${k}','${esc(x.id)}')`})).join('')):''}).join('');
+async function ctLnkOpen(k,id){if(k==='zip'){view('zips');await zipLoad();zipOpen(id)}else{view('uploads');await upLoad();await upOpen(id)}}
+const ctGetK=(a,l)=>[a+l,l?(a+l===1?'geteilter Link':'geteilte Links'):a===1?'Album geteilt':'Alben geteilt','get'];
+const ctPicB=(url,K)=>`<div class="btnRow">${ctBtn(url?'Anderes Bild':'Bild wählen',`ctPick(${K})`)}${url?ctBtn('Bild entfernen',`ctPicOff(${K})`):''}</div>`;
+const ctAlbStep=(p,js)=>{const n=ctLiveN(p);return [n>0,n?(n===1?'1 Album geteilt':`${n} Alben geteilt`):'Alben teilen',p&&p.off?'':ctBtn('+ Album',js,n?'':'pri')]};
+// Zugang: Passwort und die Landingpages. Adresse, Status und Ablauf kommen vom Server (ov = Albumübersicht, pg = persönliche Seite)
+const LP={overview:'Albumübersicht',page:'Persönliche Seite'},LPS={on:'aktiv',off:'deaktiviert',exp:'abgelaufen'};
+const ctLpOf=(kind,id,what)=>{const o=kind==='groups'?ctgBy(id):ctX(id),p=o&&ctShare(o.code),a=o&&(what==='page'?o.pg:o.ov);return a&&{...a,p,all:!!(what!=='page'&&p&&p.off),state:what!=='page'&&p&&p.off?'off':a.state}};
+const ctLpChip=(a,what)=>`<span class="ctChip">${what==='page'&&a.state==='on'?'in Vorbereitung':LPS[a.state]}</span>`;
+const ctLpEnd=a=>a.until?(a.state==='exp'?'abgelaufen am ':'bis ')+deD(a.until):'unbegrenzt';
+function ctZugH(kind,id){const o=kind==='groups'?ctgBy(id):ctX(id),p=ctShare(o.code),la=ctAcc(p,o.links),K=`'${kind}','${id}'`;
+  return ctSec('Passwort',ctBx({tr:1,name:p&&p.pw?'Passwort gesetzt':'Kein Passwort',sub:p&&p.pw?'Gilt für die Landingpages und jedes geteilte Album.':'Wer den Link hat, sieht die geteilten Alben.',more:ctBtn(p&&p.pw?'Ändern':'Passwort setzen',`ctPwOpen(${K})`,'ctTx')}))
+  +ctSec('Landingpages',Object.keys(LP).map(w=>{const a=ctLpOf(kind,id,w);return a?ctBx({tr:1,name:LP[w],sub:`<span>${ctLpEnd(a)}</span>`,more:ctLpChip(a,w),on:CTB.level('ctlp')>=0&&CT_LP&&CT_LP.what===w,open:`ctLpOpen(${K},'${w}')`}):''}).join(''))
+  +ctSec('Statistik',ctBx({tr:1,name:'Letzter Zugriff',sub:`<span>${la?esc(when(la)):'nie'}</span>`,on:CTB.level('ctsta')>=0,open:`ctStaOpen(${K})`}))}
+// Statistik: pro Tag und Objekt eine Zeile. Einzelne Aufrufe mit Uhrzeit speichert der Server nicht, nur den letzten
+let CT_STA=null;
+// Spalte «Objekt»: Art bzw. Marke, der Titel steht darunter. Heute liefert der Server overview, album, zip und upload
+const CT_OBJ={...LP,album:'Album',zip:'ZIP-Download',upload:'Upload-Bereich',mosaik:'Mosaik',collage:'Collage',reels:'Reels',timelapse:'Face-Timelapse',puzzle:'Puzzle',booklet:'Booklet',duplicates:'Duplicates','fold-image':'Fold-Image'};
+async function ctStaOpen(kind,id){CTB.open('ctsta','Statistik','<div id="ctSta"><p class="muted">Wird geladen…</p></div>',{level:ctTop()+1,kicker:ctLpName(kind,id),onClose:()=>{CT_STA=null;ctSmart();ctgSmart()}});
+  const me=CT_STA={kind,id,max:50,q:'',from:'',to:''};ctSmart();ctgSmart();let r;
+  try{r=await j(`/api/contact-${kind}/${id}/views`,{quiet:true})}catch(e){if(CT_STA===me&&$('ctSta'))$('ctSta').innerHTML=`<p class="err">${esc(e.message)}</p>`;return}
+  if(CT_STA===me){me.r=r;ctStaDraw()}}
+function ctStaDraw(){const el=$('ctSta');if(!el||!CT_STA)return;const {r}=CT_STA,via=r.rows.some(x=>x.via),D=(k,l)=>`<div style="flex:1;min-width:0"><label for="ctSta${k}" style="margin-top:0">${l}</label><input id="ctSta${k}" type="date" max="${ymd(new Date())}" onchange="ctStaFind()"></div>`;
+  el.innerHTML=`<div class="tiles stTiles"><div class="tile"><b>${r.last?esc(when(r.last)):'nie'}</b>Letzter Zugriff</div><div class="tile"><b>${r.views.toLocaleString(LOC)}</b>total geöffnet</div></div>
+  ${r.rows.length?`<label for="ctStaQ">Objekt</label><select id="ctStaQ" onchange="ctStaFind()">${ctStaObj(r.rows)}</select><div class="row" style="gap:8px;margin:8px 0 10px">${D('From','von')}${D('To','bis')}</div><div id="ctStaL"></div>`:'<p class="muted">Noch keine Aufrufe.</p>'}
+  ${via?'<p class="muted" style="font-size:13px">Links einer Gruppe haben alle Mitglieder. Wer sie geöffnet hat, ist nicht bekannt, darum zählen sie oben nicht mit.</p>':''}
+  <p class="muted" style="font-size:13px">Tageswerte bleiben ein Jahr. Ohne Bots und Linkvorschauen, dieselbe Adresse pro Link höchstens einmal in 30 Minuten.</p>`;if(r.rows.length)ctStaList()}
+// Filter: Objekt und Tage. Nur die Liste neu zeichnen, damit die Felder den Fokus behalten
+// Auswahl nur nach Art, ohne einzelne Titel, und nur Arten mit Aufrufen (Roger 23.12.2026); Reihenfolge wie CT_OBJ
+function ctStaObj(rows){const O=Object.keys(CT_OBJ),ix=k=>O.includes(k)?O.indexOf(k):O.length;
+  return '<option value="">Alle Objekte</option>'+[...new Set(rows.map(x=>x.kind))].sort((a,b)=>ix(a)-ix(b)).map(k=>`<option value="${esc(k)}">${esc(CT_OBJ[k]||k)}</option>`).join('')}
+function ctStaFind(){Object.assign(CT_STA,{q:$('ctStaQ').value,from:$('ctStaFrom').value,to:$('ctStaTo').value,max:50});ctStaList()}
+function ctStaClear(){$('ctStaQ').value=$('ctStaFrom').value=$('ctStaTo').value='';ctStaFind()}
+function ctStaList(){const el=$('ctStaL');if(!el||!CT_STA)return;const {r,max,from,to,q}=CT_STA,on=q||from||to;
+  const A=r.rows.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to)&&(!q||q===x.kind)),D=A.slice(0,max),n=A.reduce((s,x)=>s+x.views,0);
+  el.innerHTML=`${on?`<div class="row" style="align-items:center;margin:0 0 8px"><span class="muted" style="flex:1" role="status">${from&&to&&from>to?'«von» liegt nach «bis».':n===1?'1 Aufruf gefunden':`${n} Aufrufe gefunden`}</span>${ctBtn('Filter aufheben','ctStaClear()')}</div>`:''}
+  ${D.length?`<table class="ltab stDays ctVw"><thead><tr><th>Datum</th><th>Objekt</th><th class="num">Aufrufe</th></tr></thead><tbody>${D.map(x=>`<tr><td>${deD(x.date)}</td><td><b>${CT_OBJ[x.kind]||esc(x.kind)}</b>${x.title?`<small class="muted" translate="no">${esc(x.title)}</small>`:''}${x.via?`<small class="muted"><span>über Gruppe</span> <span translate="no">${esc(x.via)}</span></small>`:''}</td><td class="num">${x.views}</td></tr>`).join('')}</tbody></table>${A.length>max?`<div class="btnRow" style="margin-top:8px">${ctBtn('Mehr anzeigen','{CT_STA.max+=100;ctStaList()}')}</div>`:''}`:''}`}
+let CT_LP=null;
+const ctLpName=(kind,id)=>kind==='groups'?(ctgBy(id)||{}).name:ctName(ctBy(id)||{});
+function ctLpOpen(kind,id,what){CTB.open('ctlp',LP[what],'<div id="ctLp"></div>',{level:ctTop()+1,kicker:ctLpName(kind,id),onClose:()=>{CT_LP=null;ctSmart();ctgSmart()}});CT_LP={kind,id,what};ctSmart();ctgSmart()}
+function ctLpDraw(){const el=$('ctLp');if(!el||!CT_LP)return;const {kind,id,what}=CT_LP,a=ctLpOf(kind,id,what);if(!a)return;
+  const pg=what==='page',u=esc(a.url),c=kind==='groups'?null:ctBy(id),dead=a.state!=='on',today=ymd(new Date());
+  const mail=c&&c.email&&!dead?`<a class="btn" href="mailto:${encodeURIComponent(c.email)}?body=${encodeURIComponent(a.url)}">Per Mail senden</a>`:'';
+  el.innerHTML=ctSec('Status',a.all?'<p class="err" style="margin:6px 0 0">Alle Links sind deaktiviert. Reaktivieren geht unter «Personen».</p>'
+      :`<p class="muted" style="margin:6px 0 0">${pg?'Mit dem Kontakt angelegt, aber noch nicht aufrufbar. Bis dahin gilt die Albumübersicht.':a.state==='off'?'Wer den Link öffnet, sieht «Nicht mehr verfügbar».':a.state==='exp'?'Der Link ist abgelaufen. Eine neue Gültigkeit gibt ihn wieder frei.':a.p&&ctLiveN(a.p)?'Zeigt die geteilten Alben aus Smart-Album.':'Noch nichts geteilt, die Seite ist leer.'}</p>`,ctLpChip(a,what))
+  +ctSec('Link',`<div class="row" style="margin-top:6px;gap:8px;align-items:center"><div class="link" style="flex:1;min-width:0">${pg||dead?`<span translate="no" style="overflow-wrap:anywhere">${u}</span>`:`<a href="${u}" target="_blank" rel="noopener" translate="no">${u}</a>`}</div>${pg?'':copyBtn(a.url)}</div>`
+    +(pg?'<p class="muted" style="margin:6px 0 0;font-size:13px">Kopieren, Öffnen und Senden kommen, sobald die Seite aufrufbar ist.</p>'
+      :`${dead?'':`<div class="btnRow" style="margin-top:8px"><a class="btn" href="${u}" target="_blank" rel="noopener">Öffnen</a>${mail}</div>`}${c&&!c.email?'<p class="muted" style="margin:6px 0 0;font-size:13px">Ohne E-Mail gibst du den Link selbst weiter.</p>':''}`))
+  +(a.all?'':ctSec('Gültigkeit',`<div class="row" style="gap:6px;align-items:flex-start;margin-top:8px">
+      <div style="flex:1"><label for="lpDur" style="margin-top:0">Dauer</label><select id="lpDur" onchange="ctLpDur()"><option value="">–</option>${[['7','7 Tage'],['30','30 Tage'],['90','90 Tage'],['365','1 Jahr'],['0','unbegrenzt']].map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></div>
+      <div style="flex:1"><label for="lpTo" style="margin-top:0">bis</label><input id="lpTo" type="date" min="${today}" value="${a.until>=today?esc(a.until):''}" onchange="$('lpDur').value=''"></div></div>
+    <div class="btnRow" style="margin-top:8px;align-items:center">${ctBtn('Speichern',"ctLpSet({until:$('lpTo').value})")}${a.until&&a.state!=='exp'?`<span class="muted" style="margin-left:6px">Verlängern</span>${[7,30,90].map(n=>ctBtn('+'+n,`ctLpSet({until:ctLpAdd(${n},'${esc(a.until)}')})`)).join('')}`:''}</div>
+    <p class="muted" style="margin:6px 0 0;font-size:13px">«bis» leer = unbegrenzt. Die Dauer zählt ab heute, Verlängern ab dem bisherigen Ende.</p>`)
+  +ctSec('Zugriff',`<div class="btnRow" style="margin-top:8px">${dead?ctBtn('Link aktivieren',"ctLpSet({do:'on'})"):ctBtn('Link deaktivieren','ctLpOff()')}${ctBtn('Neuer Link','ctLpNew()')}</div>
+    <p class="muted" style="margin:6px 0 0;font-size:13px">${pg?'Ein neuer Link ersetzt die Adresse, die bisherige gilt nicht mehr.':'Beides betrifft nur diese Seite. Links zu einzelnen Alben bleiben gültig.'}</p>`))
+  +(a.p&&!pg?`<p class="muted" style="margin:12px 0 0;font-size:13px"><a href="#" onclick="rcGo('${esc(a.p.code)}');return false">Links unter «Personen» verwalten</a></p>`:'')}
+const ctLpAdd=(n,from)=>{const d=from?new Date(from+'T12:00:00'):new Date();d.setDate(d.getDate()+n);return ymd(d)};
+function ctLpDur(){const v=$('lpDur').value;if(v!=='')$('lpTo').value=+v?ctLpAdd(+v):''}
+async function ctLpSet(b){const {kind,id,what}=CT_LP;await ctSend(`/api/contact-${kind}/${id}/access`,'POST',{what,...b});await loadShare();await ctLoad(true);
+  toast({on:'✓ Link aktiviert',off:'✓ Link deaktiviert',new:'✓ neuer Link erstellt'}[b.do]||'✓ Gültigkeit gespeichert','ok',2500)}
+async function ctLpOff(){if(await askBar(CT_LP.what==='page'?'Persönliche Seite deaktivieren?':'Albumübersicht deaktivieren? Wer den Link öffnet, kommt nicht mehr hinein. Links zu einzelnen Alben bleiben gültig.',{ok:'Deaktivieren',danger:true}))await ctLpSet({do:'off'})}
+async function ctLpNew(){if(await askBar('Neuen Link erstellen? Der bisherige funktioniert danach nicht mehr und muss neu verschickt werden.',{ok:'Neuer Link',danger:true}))await ctLpSet({do:'new'})}
+const ctTop=()=>Math.max(CTB.level('ct'),CTB.level('ctg'));
+function ctPwOpen(kind,id){const o=kind==='groups'?ctgBy(id):ctX(id),p=ctShare(o.code);
+  CTB.open('ctpw','Passwort: '+ctLpName(kind,id),`<p class="muted" style="margin-top:0">Schützt die Übersicht und jedes geteilte Album. Ändern gilt sofort für alle Links, leer = kein Passwort.</p>
+    <div class="btnRow"><input type="password" id="ctPw" value="${esc(p&&p.pw||'')}" autocomplete="new-password" placeholder="leer = Links ohne Passwort" style="flex:1;width:auto"><button type="button" onclick="ctEye(this)">Zeigen</button></div>`,
+    {level:ctTop()+1,done:'Abbrechen',okRight:true,acts:`<button type="button" class="pri" onclick="act(()=>ctPwDo('${kind}','${id}'))">Speichern</button>`});$('ctPw').focus({preventScroll:true})}
+function ctEye(b){const i=$('ctPw'),s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Verbergen':'Zeigen'}
+async function ctPwDo(kind,id){const pw=$('ctPw').value,o=kind==='groups'?ctgBy(id):ctX(id);if(!pw&&!o.code){formClose(CTB,'ctpw');return}
+  const code=await ctCode(kind,id),r=await j('/api/person',{method:'POST',body:JSON.stringify({code,pw})});formClose(CTB,'ctpw');
+  const n=(r.errors||[]).length;toast(n?`✓ gespeichert, ${n} Links nicht geändert`:'✓ gespeichert, gilt jetzt für alle Links','ok',3500);await loadShare();await ctLoad(true)}
+async function ctAlbAdd(kind,id){const code=await ctCode(kind,id);await loadShare();await ctLoad(true);rcShOpen([code],ctTop()+1,CTB)}
+// Bild: gleiche Auswahl wie bei den Personen. who: {kind:'smart'|'groups',id,label,face}
+async function ctPicOpen(who){if(!PEOPLE.length)PEOPLE=await j('/api/people');PC.ct=who;
+  $('pcQ').value='';PC.ids=[];PC.next=null;PC.pick='';PC.sel=who.faces.slice(0,1);
+  $('pcTop').innerHTML=who.kind==='smart'&&who.faces[0]?`<button type="button" onclick="act(()=>ctPicDo({person:PC.ct.faces[0]}))">Gesicht aus Immich nehmen</button>`:'';
+  $('pcHint').textContent='Personen anklicken, die auf dem Foto sein sollen (z. B. beide eines Paars), dann ein Foto wählen und «Fertig».';
+  formPanel(CTB,'pic','Profilbild: '+who.label,'pcForm',{level:ctTop()+1,ok:['Fertig','act(pcDone)','pcOk'],onClose:()=>{PC.ct=null}});pcRender();if(PC.sel.length)await pcLoad()}
+async function ctPicDo(b,w=PC.ct){await j(`/api/contact-${w.kind}/${w.id}/pic`,{method:'POST',body:JSON.stringify(b)});formClose(CTB,'pic');await ctLoad(true);if(SH)await loadShare()}
+const ctPick=(kind,id)=>{const c=kind==='smart'?ctBy(id):ctgBy(id);if(!c)return;const f=kind==='smart'?[ctX(id).face]:c.members.map(m=>ctX(m).face);
+  return ctPicOpen({kind,id,label:kind==='smart'?ctName(c):c.name,faces:f.filter(Boolean)})};
+const ctPicOff=(kind,id)=>ctPicDo({},{kind,id});
+// Auswahl aus den Kontakten (Beziehung: einer, Mitglieder: mehrere)
+const CTP={sel:new Set(),ex:new Set(),many:false};
+function ctPickOpen(key,title,hint,o){CTP.sel=new Set();CTP.ex=o.ex;CTP.many=!!o.many;
+  CTB.open(key,title,`<p class="muted" style="margin-top:0">${hint}</p>${o.top||''}<input id="ctPq" type="search" autocomplete="off" placeholder="Kontakt suchen…" aria-label="Kontakt suchen…" oninput="ctPickDraw()"><div id="ctPl" style="margin-top:8px"></div>`,
+    {level:ctTop()+1,done:'Abbrechen',okRight:true,acts:`<button type="button" class="pri" id="ctPok" disabled onclick="act(()=>${o.ok})">Hinzufügen</button>`});ctPickDraw();$('ctPq').focus({preventScroll:true})}
+function ctPickDraw(){const el=$('ctPl');if(!el)return;const w=norm($('ctPq').value).split(/\s+/).filter(Boolean);
+  const L=ctAll().filter(c=>!CTP.ex.has(c.id)&&w.every(x=>norm([ctName(c),c.first,c.last,c.email].join(' ')).includes(x))).sort((a,b)=>ctName(a).localeCompare(ctName(b),LOC));
+  el.innerHTML=L.slice(0,200).map(c=>`<div class="famRow mkSaPick${CTP.sel.has(c.id)?' on':''}" role="button" aria-pressed="${CTP.sel.has(c.id)}" onclick="ctPickTog('${c.id}')">${ctAv(c,32)}<span class="famText"><strong translate="no">${esc(ctName(c))}</strong>${c.inc?`<span class="famSub">${ctMiss(c)}</span>`:''}</span></div>`).join('')||'<p class="muted">Kein Kontakt gefunden.</p>';
+  $('ctPok').disabled=!CTP.sel.size}
+function ctPickTog(id){const on=CTP.sel.has(id);if(!CTP.many)CTP.sel.clear();CTP.sel[on?'delete':'add'](id);ctPickDraw()}
+// ---- Kontakt-Detail
+async function ctOpen(id){const inc=CTS.incomplete.find(x=>x.id===id),c=inc?{...inc,inc:true}:await j(`/api/contacts/${id}`);if(VIEW!=='kontakte')view('kontakte');CTB.close(0);
+  if(CT_TAB!=='k')CT_TAB='k';CT_SEL=id;
+  const dup=ctDups()[(c.email||'').toLowerCase()]>1;
+  CTB.open('ct',ctName(c),`<div class="ctDet ctTabd"><div><div id="ctHd"></div>${dup?'<p class="ctDup">⚠ Diese E-Mail gibt es zweimal. Zusammenführen kommt mit einer späteren Version.</p>':''}<div id="ctLock"></div></div>${ctTabsH('ct',[
+    ['ueb',TK('Übersicht (Reiter)','Übersicht'),'<div id="ctUeb"></div><div id="ctSt" class="paneSection"></div>'],
+    ['dat','Daten',`${ctFields(c,'ctE')}<div class="paneSection"><h4>Herkunft</h4>${inc?'<p class="muted" style="margin:0">nur in Smart-Album</p>':`<p class="muted" style="margin:0 0 6px">Der Kontakt liegt in: ${[ctBrand(CTH.brand)+' (Drehscheibe)',...CTH.brands.map(b=>ctBrand(b.brand))].map(esc).join(', ')}.</p>
+<p class="muted" style="font-size:13px;margin:0">Angelegt ${esc(kWhen((c.state||{}).at)||'–')} · zuletzt geändert ${esc(kWhen(c.updated)||'–')} von ${esc(ctBrand(c.updated_by||''))}</p>`}</div>`],
+    ['zug','Zugang','<div id="ctZu"></div>'],['ver','Verknüpft','<div id="ctSm"></div>'],['get','Geteilt','<div id="ctGet"></div>'],
+    ['anf','Anfragen','<div id="ctAnf"></div>']])}</div>`,
     {level:0,kicker:'Kontakt',onClose:()=>{CT_SEL=null;ctList()},
      acts:`<button type="button" onclick="act(ctExport)">Exportieren</button><button class="danger" type="button" onclick="act(ctDel)">Löschen</button>`});
   const bd=CTB.body('ct');bd.closest('.blade').querySelector('.bladeHd h3').setAttribute('translate','no');
   // Speichern ohne Knopf (A9): beim Verlassen des Feldes, ✓ neben dem Feld
-  ctShown().forEach(f=>{const e=$('ctE'+f);e.addEventListener('change',()=>act(async()=>{
-    try{await ctSend(`/api/contacts/${id}`,'PUT',ctVals('ctE'))}catch(x){if(ctFieldErr('ctE',x)){ctTaken('ctE',x);return}throw x}
+  ctShown().forEach(f=>{const e=$('ctE'+f);e.addEventListener('change',()=>act(async()=>{let r;
+    try{r=await ctSend(inc?`/api/contact-smart/incomplete/${id}`:`/api/contacts/${id}`,'PUT',ctVals('ctE'))}catch(x){if(ctFieldErr('ctE',x)){ctTaken('ctE',x);return}throw x}
     ctFieldErr('ctE',{});if(f==='birth')e.value=ctBirth(ctBirthIso(e.value));const ok=$('ctE'+f+'Ok');ok.hidden=false;setTimeout(()=>ok.hidden=true,1500);await ctLoad(true);
-    CTB.title('ct',ctName(ctVals('ctE')))}))});
-  ctLockShow(c);
-  ctList()}
+    if(CT_SEL!==id)return;
+    // E-Mail und Nachname da: der Kontakt steht jetzt im gemeinsamen Adressbuch und hat dort eine neue ID
+    if(inc&&r.complete){await ctOpen(r.item.id);toast('✓ Kontakt vollständig, er wird jetzt mit den Marken abgeglichen','ok',4000);return}
+    CTB.title('ct',ctName({...ctVals('ctE'),id}))}))});
+  // Anzeigename: nur in Smart-Album, darum nicht bei den gemeinsamen Feldern
+  bd.querySelector('.ctNm').insertAdjacentHTML('afterend',`<div class="ctFld"><label for="ctEshow"><span>Anzeigename</span> <span class="muted" style="font-weight:400">(freiwillig)</span></label><span class="okc" id="ctEshowOk" hidden>✓</span><input id="ctEshow" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="leer = Vorname Nachname" value="${esc(ctX(id).name||'')}"><small class="muted" style="display:block;margin-top:4px">Gilt nur in Smart-Album und steht auch auf der geteilten Übersicht.</small></div>`);
+  $('ctEshow').addEventListener('change',e=>act(async()=>{await ctSend(`/api/contact-smart/${id}/name`,'POST',{name:e.target.value});await ctLoad(true);
+    if(CT_SEL!==id)return;e.target.value=ctX(id).name||'';CTB.title('ct',ctName(ctBy(id)));const ok=$('ctEshowOk');ok.hidden=false;setTimeout(()=>ok.hidden=true,1500)}));
+  if(!inc)ctLockShow(c);
+  ctList();ctGoTab('ct')}
+// Smart-Teile des Kontakts neu zeichnen, ohne die Eingabefelder anzufassen
+function ctSmart(){const c=CT_SEL&&ctBy(CT_SEL),hd=$('ctHd');if(!c||!hd)return;const id=c.id,s=ctX(id),p=ctShare(s.code,s.more),sa=ctSaOf(s),shd=ctSaOn(s,p),K=`'smart','${id}'`;
+  const gs=CTS.groups.filter(g=>g.members.includes(id)),get=[...ctGetL(p),...gs.flatMap(g=>ctGetL(ctShare(g.code,g.more),g))],lnk=[...ctLnkL(s),...gs.flatMap(g=>ctLnkL(g,g))],nAlb=ctGetN(get),nGet=nAlb+ctLnkN(lnk);
+  const mine=c.inc?[]:CTR.filter(r=>r.contact===id).sort((x,y)=>(y.created||0)-(x.created||0)),nOp=mine.filter(r=>ctRSt(r)==='open').length;
+  hd.innerHTML=`<div class="rcHead">${ctAv(c,64)}<span><b translate="no">${esc(ctName(c))}</b><small class="muted" style="display:block;margin-top:2px;overflow-wrap:anywhere">${c.email?`<span translate="no">${esc(c.email)}</span>`:'Ohne E-Mail'}</small>${ctChip(c)}</span>${ctPicB(s.picUrl,K)}</div>`;
+  ctCnt('ct','get',nGet);ctCnt('ct','anf',nOp,true);
+  const M=ctMail(c),N=String(c.last||'').trim(),F=esc(c.first||ctName(c));
+  $('ctUeb').innerHTML=(c.inc?`<div class="paneSection"><p class="muted" style="margin:0 0 8px">${M?`Mit einem Nachnamen wird ${F} ein vollständiger Kontakt, der mit den Marken abgeglichen wird.`:N?`Mit einer E-Mail wird ${F} ein vollständiger Kontakt, der mit den Marken abgeglichen wird.`:`Mit E-Mail und Nachname wird ${F} ein vollständiger Kontakt, der mit den Marken abgeglichen wird.`}</p><div class="btnRow"><button type="button" class="pri" onclick="ctGoTab('ct','dat');$('ctE${M?'last':'email'}').focus()">${M?'Nachname ergänzen':'E-Mail ergänzen'}</button></div></div>`:'')
+    +ctKpH('ct',[ctGetK(nAlb,nGet-nAlb),[nOp,nOp===1?'offene Anfrage':'offene Anfragen','anf']]);
+  $('ctSt').innerHTML=ctStepsH([[true,'Kontakt angelegt'],
+    [!!s.face,'Mit Immich-Person verknüpft (optional)',s.face?'':ctBtn('Verknüpfen',`ctFaceOpen('${id}')`)],
+    [!!sa,'Mit Smart-Album verknüpft (optional)',sa||!s.face?'':ctBtn('Verknüpfen',`ctSaOpen('${id}')`)],
+    [shd,'Smart-Album geteilt',!sa||shd||c.blocked||p&&p.off?'':ctBtn(TK('Teilen (Knopf)','Teilen'),`ctSaShare('${id}')`)],
+    [!!s.picUrl,'Profilbild gewählt',s.picUrl?'':ctBtn('Bild wählen',`ctPick(${K})`)],
+    c.blocked&&!ctLiveN(p)?[false,'Alben teilen']:ctAlbStep(p,`ctAlbAdd(${K})`)]);
+  const rel=Object.entries(s.rel||{}).filter(([x])=>ctBy(x)),al=sa&&CT_ALB[sa.albumId];
+  $('ctSm').innerHTML=ctSec('Immich-Person',s.face?ctBx({img:`<img class="rcFace" src="${thumb(s.face)}" alt="" loading="lazy">`,name:PNAME(s.face),sub:ctPeN(s.face)!=null?`${ctPeN(s.face)} Fotos in Immich`:'',more:ctBtn('Ändern',`ctFaceOpen('${id}')`,'ctTx'),delT:'Verknüpfung lösen',del:`ctFaceSet('${id}','')`})
+    :`<p class="muted" style="margin:6px 0 0">Nicht verknüpft. Ohne Gesicht zählt der Kontakt in Gruppen nicht für die Fotoauswahl.</p><div class="btnRow" style="margin-top:8px">${ctBtn('Verknüpfen',`ctFaceOpen('${id}')`)}</div>`)
+  +(s.face?ctSec('Smart-Album',sa?ctBx({name:sa.name,sub:al?`${(+al.count||0).toLocaleString(LOC)} Fotos in diesem Album`:'Fotos in diesem Album',on:CTB.level('afot')>=0,open:`ctSaPhotos('${id}')`,delT:'Verknüpfung lösen',del:`ctSaSet('${id}','')`})
+    :`<div class="btnRow" style="margin-top:8px">${ctBtn('Verknüpfen',`ctSaOpen('${id}')`)}</div>`):'')
+  +ctSec('In Beziehung mit',rel.map(([x,k])=>{const o=ctBy(x);return ctBx({img:ctAv(o,32),name:ctName(o),sub:REL[k]||esc(k),open:`{retHere();return ctOpen('${x}')}`,delT:'Beziehung entfernen',del:`ctRelDel('${id}','${x}')`})}).join('')
+    +'<p class="muted" style="margin:6px 0 0;font-size:13px">Gilt auf beiden Seiten. Bleibt in Smart-Album.</p>',ctBtn('+ Beziehung',`ctRelOpen('${id}')`))
+  +ctSec('Personengruppen',gs.length?gs.map(g=>ctBx({img:ctgAv(g,32),name:g.name,open:`{retHere();return ctgOpen('${g.id}')}`,delT:'Aus der Gruppe entfernen',del:`ctgMemDel('${g.id}','${id}')`})).join(''):'<p class="muted" style="margin:6px 0 0">In keiner Gruppe.</p>',ctBtn('+ Gruppe',`ctgAddOpen(['${id}'])`));
+  $('ctGet').innerHTML=ctSec('Alben',ctGetH(get,true),c.blocked||p&&p.off?'':ctBtn('+ Album',`ctAlbAdd(${K})`))+ctLnkH(lnk,true);
+  $('ctZu').innerHTML=ctZugH('smart',id);ctLpDraw();
+  $('ctAnf').innerHTML=!mine.length?ctSec('Anfragen','<p class="muted" style="margin:8px 0 0">Keine Anfragen.</p>'):ctSec('Anfragen',`<div style="margin-top:8px">${mine.map(r=>`<div class="ctRow" onclick="act(()=>ctReqOpen('${r.id}'))"><span class="ctMain"><b>${ctLogo(r.brand)}<span>${esc(ctBrand(r.brand))}</span> · ${ctWishL(r)}</b><small>${esc(kWhen(r.created))}${r.reason?' · '+esc(r.reason):''}</small></span>${ctRChip(r)}</div>`).join('')}</div>`)}
+// Gesicht: gleiche Auswahl wie bei den Personen, ohne die Gesichter anderer Kontakte
+async function ctFaceOpen(id){if(!PEOPLE.length)PEOPLE=await j('/api/people');const c=ctBy(id);if(!c)return;PLK.sel=ctX(id).face||'';
+  PLK.ex=new Set(Object.entries(CTS.contacts).filter(([x,s])=>x!==id&&s.face).map(([,s])=>s.face));$('plQ').value='';$('plForm').querySelector('p').hidden=true;
+  formPanel(CTB,'plink','Immich-Person verknüpfen: '+ctName(c),'plForm',{level:ctTop()+1,ok:['Verknüpfen',`act(()=>ctFaceSet('${id}',PLK.sel))`,'plOk'],onClose:()=>{PLK.ex=null;$('plForm').querySelector('p').hidden=false}});
+  plRender();$('plQ').focus({preventScroll:true})}
+async function ctFaceSet(id,person){await j(`/api/contact-smart/${id}/face`,{method:'POST',body:JSON.stringify({person})});formClose(CTB,'plink');formClose(CTB,'afot');
+  toast(person?'✓ verknüpft':'✓ Verknüpfung gelöst','ok',2500);await ctgAfter()}
+// Beziehungen
+function ctRelOpen(id){const c=ctBy(id);if(!c)return;
+  ctPickOpen('ctrel','Beziehung: '+ctName(c),'Art wählen, Kontakt anklicken und «Hinzufügen». Beim anderen Kontakt steht danach die Gegenrichtung.',{ex:new Set([id,...Object.keys(ctX(id).rel||{})]),ok:`ctRelAdd('${id}')`,
+    top:`<label for="ctRk">Der andere Kontakt ist</label><select id="ctRk" style="margin-bottom:8px"><option value="">Art wählen…</option>${Object.entries(REL).map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select><p id="ctRkE" class="err" hidden>Bitte eine Art wählen.</p>`})}
+const ctRelPut=async(id,rel)=>{await j(`/api/contact-smart/${id}/rel`,{method:'POST',body:JSON.stringify({rel})});await ctLoad(true)};
+async function ctRelAdd(id){const k=$('ctRk').value,[o]=CTP.sel;if(!o)return;$('ctRkE').hidden=!!k;if(!k){$('ctRk').focus();return}
+  await ctRelPut(id,{...ctX(id).rel,[o]:k});formClose(CTB,'ctrel');toast('✓ Beziehung gespeichert','ok',2500)}
+async function ctRelDel(id,o){const r={...ctX(id).rel};delete r[o];await ctRelPut(id,r)}
+// Smart-Album des Kontakts
+function ctSaPhotos(id){const sa=ctSaOf(ctX(id));if(!sa||!sa.albumId)return;
+  photoPanel(CTB,'afot',fotosT(sa.name),ctTop()+1,c=>j('/api/album-photos?id='+encodeURIComponent(sa.albumId)+(c?'&cursor='+encodeURIComponent(c):''),{quiet:true}),sa.albumId)}
+function ctSaOpen(id){const c=ctBy(id),s=ctX(id);if(!c||!s.face)return;const L=rcSaList({person:s.face});
+  CTB.open('ctsa','Smart-Album verknüpfen: '+ctName(c),`<p class="muted" style="margin-top:0"><span>Nur Smart-Alben vom Typ Person mit</span> <b translate="no">${esc(PNAME(s.face))}</b>.</p>
+    ${L.map(d=>famA(d.id===s.sa,`act(()=>ctSaSet('${id}','${esc(d.id)}'))`,`<span translate="no">${esc(d.name)}</span>`,`<span>Formel</span> «${ruleText(treeOf(d))}»`)).join('')||'<p class="muted">Kein passendes Smart-Album.</p>'}`,
+    {level:ctTop()+1,done:'Abbrechen',okRight:true,acts:`<button type="button" class="pri" onclick="act(()=>ctSaNew('${id}'))">+ Neues Smart-Album</button>`})}
+async function ctSaSet(id,def){await j(`/api/contact-smart/${id}/sa`,{method:'POST',body:JSON.stringify({def})});formClose(CTB,'ctsa');formClose(CTB,'afot');
+  toast(def?'✓ Smart-Album verknüpft':'✓ Verknüpfung gelöst','ok',2500);await ctLoad(true)}
+async function ctSaShare(id){const sa=ctSaOf(ctX(id));if(!sa)return;if(!sa.albumId){note('Das Smart-Album hat noch kein Album in Immich. Es entsteht beim ersten Lauf.');return}
+  const code=await ctCode('smart',id);await loadShare();await ctLoad(true);nlFix([code],[sa.albumId],ctTop()+1,CTB)}
+function ctEditNew(name,label,after,leaf,fix){openEdit();if(STG.on)return;$('fName').value=name;SHAFTER=after;if(fix)state.fix='person';state.rule.items=[leaf];setType('person');ruleChanged();
+  const h=AB.body('edit');h&&h.closest('.blade').querySelector('.bladeHd h3').replaceChildren('Neues Smart-Album für '+label)}
+function ctSaNew(id){const c=ctBy(id),s=ctX(id);if(!c||!s.face)return;const n=ctName(c);ctEditNew('Person - '+n,n,{ct:id,label:n},{person:s.face},true)}
+// nach dem Speichern im Smart-Album-Editor zurück zum Kontakt oder zur Gruppe
+async function ctSaDone(x,def,bk){if(x.ct)await j(`/api/contact-smart/${x.ct}/sa`,{method:'POST',body:JSON.stringify({def})});
+  view('kontakte',0,0,1);scrollTo(0,0);await ctLoad(true);await(x.ct?ctOpen(x.ct):ctgOpen(x.ctg));CTB.back=bk&&bk.prev||null;toast(x.ct?`✓ Smart-Album mit ${esc(x.label)} verknüpft`:'✓ Smart-Album erstellt','ok',3000)}
+async function ctExport(){const c=CT_SEL&&ctBy(CT_SEL);if(!c)return;
+  ctSave(await ctData(c),`kontakt-${c.first||''}-${c.last||''}.json`.toLowerCase().replace(/[^a-z0-9.-]+/g,'-'))}
+async function ctDel(){const c=CT_SEL&&ctBy(CT_SEL);if(!c)return;
+  if(!await askBar(`${ctName(c)} löschen? ${CT_DELT}`,{ok:'Löschen',danger:true}))return;
+  await ctDrop(c);CTB.close(0);await ctgAfter()}
+// ---- Personengruppen aus Kontakten
+const ctgAfter=async()=>{await ctLoad(true);if(SH)await loadShare();pgLoad().catch(()=>{})};
+const ctgPut=async(id,b)=>{await j(`/api/contact-groups/${id}`,{method:'PUT',body:JSON.stringify(b)});await ctgAfter()};
+function ctgNew(){if(VIEW!=='kontakte')view('kontakte');CTB.close(0);if(CT_TAB!=='g'){CT_TAB='g';ctList()}
+  CTB.open('ctg','Neue Personengruppe',`<div class="ctDet"><div class="ctFld"><label for="ctgNn">Name</label><input id="ctgNn" type="text" autocomplete="off" onkeydown="if(event.key==='Enter')act(ctgAdd)"></div>
+    <div class="ctFld"><label for="ctgNg">Anrede <span class="muted" style="font-weight:400">(freiwillig)</span></label><input id="ctgNg" type="text" autocomplete="off" placeholder="z.B. Hallo zäme"></div><p id="ctgNe" class="err" hidden></p></div>`,
+    {level:0,kicker:'Personengruppe',acts:`<button class="pri" type="button" onclick="act(ctgAdd)">Anlegen</button>`});$('ctgNn').focus()}
+async function ctgAdd(){let g;try{g=await ctSend('/api/contact-groups','POST',{name:$('ctgNn').value,greet:$('ctgNg').value})}
+  catch(e){$('ctgNe').textContent=e.message;$('ctgNe').hidden=false;return}
+  await ctgAfter();await ctgOpen(g.id);toast('✓ Gruppe angelegt','ok')}
+async function ctgOpen(id){const g=ctgBy(id);if(!g)return;if(VIEW!=='kontakte')view('kontakte');CTB.close(0);CT_TAB='g';CTG_SEL=id;
+  CTB.open('ctg',g.name,`<div class="ctDet ctTabd"><div><div id="ctgHd"></div></div>${ctTabsH('ctg',[
+    ['ueb',TK('Übersicht (Reiter)','Übersicht'),'<div id="ctgUeb"></div><div id="ctgSt" class="paneSection"></div>'],
+    ['dat','Daten',`<div class="ctFld"><label for="ctgName">Name</label><span class="okc" id="ctgNameOk" hidden>✓</span><input id="ctgName" type="text" autocomplete="off" value="${esc(g.name)}"><p class="err" id="ctgNameErr" hidden></p></div>
+    <div class="ctFld"><label for="ctgGreet">Anrede <span class="muted" style="font-weight:400">(freiwillig)</span></label><span class="okc" id="ctgGreetOk" hidden>✓</span><input id="ctgGreet" type="text" autocomplete="off" placeholder="z.B. Hallo zäme" value="${esc(g.greet||'')}"><p class="err" id="ctgGreetErr" hidden></p></div>`],
+    ['zug','Zugang','<div id="ctgZu"></div>'],['mit','Mitglieder','<div id="ctgSm"></div>'],['get','Geteilt','<div id="ctgGet"></div>']])}</div>`,{level:0,kicker:'Personengruppe',onClose:()=>{CTG_SEL=null;ctList()},acts:`<button class="danger" type="button" onclick="act(ctgDel)">Löschen</button>`});
+  CTB.body('ctg').closest('.blade').querySelector('.bladeHd h3').setAttribute('translate','no');
+  for(const [el,f] of [['ctgName','name'],['ctgGreet','greet']])$(el).addEventListener('change',e=>act(async()=>{const er=$(el+'Err'),ok=$(el+'Ok');er.hidden=true;
+    try{await ctSend(`/api/contact-groups/${id}`,'PUT',{[f]:e.target.value})}catch(x){er.textContent=x.message;er.hidden=false;return}
+    ok.hidden=false;setTimeout(()=>ok.hidden=true,1500);await ctgAfter();const n=ctgBy(id);if(n&&CTG_SEL===id)CTB.title('ctg',n.name)}));
+  ctList();ctGoTab('ctg')}
+const ctgFaces=g=>g.members.filter(m=>ctX(m).face);
+// Formel: gespeichert mit Kontakten, im Editor der Personen-Gruppen als Blätter «ct:<Kontakt>»
+const ctgTo=n=>isG(n)?{op:n.op,items:n.items.map(ctgTo)}:{person:'ct:'+n.contact},ctgFrom=n=>isG(n)?{op:n.op,items:n.items.map(ctgFrom)}:{contact:n.person.slice(3)};
+function ctgSmart(){const g=CTG_SEL&&ctgBy(CTG_SEL),hd=$('ctgHd');if(!g||!hd)return;const id=g.id,p=ctShare(g.code,g.more),K=`'groups','${id}'`,mem=g.members.map(ctBy).filter(Boolean),face=ctgFaces(g),no=mem.length-face.length,r=ctgTo(g.rule);
+  hd.innerHTML=`<div class="rcHead">${ctgAv(g,64)}<span><b translate="no">${esc(g.name)}</b><small class="muted" style="display:block;margin-top:2px"><span>Personengruppe</span> · <span>${ctLiveN(p)?'geteilt':'nur Fotoauswahl'}</span></small></span>${ctPicB(g.picUrl,K)}</div>`;
+  const get=ctGetL(p),lnk=ctLnkL(g),nAlb=ctGetN(get),nGet=nAlb+ctLnkN(lnk);ctCnt('ctg','mit',mem.length);ctCnt('ctg','get',nGet);
+  $('ctgUeb').innerHTML=ctKpH('ctg',[[mem.length,mem.length===1?'Mitglied':'Mitglieder','mit'],ctGetK(nAlb,nGet-nAlb)]);
+  $('ctgSt').innerHTML=ctStepsH([[true,'Gruppe angelegt'],[!!g.picUrl,'Profilbild gewählt',g.picUrl?'':ctBtn('Bild wählen',`ctPick(${K})`)],ctAlbStep(p,`ctAlbAdd(${K})`)]);
+  $('ctgSm').innerHTML=ctSec('Mitglieder',(mem.map(c=>ctBx({img:ctAv(c,32),name:ctName(c),sub:ctX(c.id).face?'':'Ohne Gesicht: bekommt geteilte Alben, zählt nicht für die Fotoauswahl.',more:c.email?'':'<span class="ctChip">E-Mail fehlt</span>',open:`{retHere();return ctOpen('${c.id}')}`,delT:'Aus der Gruppe entfernen',del:`ctgMemDel('${id}','${c.id}')`})).join('')||'<p class="muted" style="margin:6px 0 0">Noch keine Mitglieder.</p>')
+    +'<p class="muted" style="margin:6px 0 0;font-size:13px">Eine Mail an die Gruppe geht an jedes Mitglied einzeln. Mitglieder ohne E-Mail werden übersprungen.</p>',ctBtn('+ Mitglied',`ctgMemOpen('${id}')`))
+  +ctSec('Fotoauswahl',(g.rule.items.length?`<div class="pgFx">${pgText(r,true,true)}</div>`:'<p class="muted" style="margin:6px 0">Keine Formel. Sie ist freiwillig und nur für Smart-Alben nötig.</p>')
+    +`<div class="btnRow"><button type="button"${face.length?'':' disabled'} onclick="act(()=>ctgRule('${id}'))">Formel bearbeiten</button></div>`
+    +(no?`<p class="muted" style="margin:6px 0 0;font-size:13px">${no===1?'1 Mitglied ohne Gesicht ist nicht wählbar.':`${no} Mitglieder ohne Gesicht sind nicht wählbar.`}</p>`:''))
+  +ctSec('Smart-Album <span>(freiwillig)</span>',face.length&&g.rule.items.length?`<div class="btnRow" style="margin-top:8px">${ctBtn('Smart-Album erstellen',`ctgSaNew('${id}')`)}</div>`
+    :`<p class="muted" style="margin:6px 0 0">${face.length?'Zuerst bei «Fotoauswahl» die Formel festlegen.':'Kein Mitglied ist mit einer Immich-Person verknüpft, darum lassen sich keine Fotos auswählen.'}</p>`);
+  $('ctgGet').innerHTML=ctSec('Alben',ctGetH(get)+(g.code?'':`<div class="btnRow" style="margin-top:8px">${ctBtn(TK('Teilen (Knopf)','Teilen'),`ctAlbAdd(${K})`,'pri')}</div>`),g.code&&!(p&&p.off)?ctBtn('+ Album',`ctAlbAdd(${K})`):'')+ctLnkH(lnk);
+  $('ctgZu').innerHTML=ctZugH('groups',id);ctLpDraw()}
+function ctgMemOpen(id){const g=ctgBy(id);if(g)ctPickOpen('ctmem','Mitglieder hinzufügen: '+g.name,'Kontakte anklicken und «Hinzufügen».',{many:true,ex:new Set(g.members),ok:`ctgMemAdd('${id}')`})}
+async function ctgMemAdd(id){const g=ctgBy(id);if(!g)return;await ctgPut(id,{members:[...g.members,...CTP.sel]});formClose(CTB,'ctmem')}
+async function ctgMemDel(id,c){const g=ctgBy(id);if(!g)return;const has=n=>isG(n)?n.items.some(has):n.contact===c;
+  if(has(g.rule)&&!await askBar(`${ctName(ctBy(c)||{})} entfernen? Der Kontakt steckt auch in der Formel und fällt dort weg.`,{ok:'Entfernen',danger:true}))return;
+  formClose(CTB,'pgpick');await ctgPut(id,{members:g.members.filter(x=>x!==c)})}
+// Kontakte (Detail oder Auswahl) in eine Gruppe aufnehmen: bestehende wählen, sonst entsteht eine neue mit dem eingetippten Namen
+function ctgAddOpen(ids){CTP.add=ids;CTP.gid='';CTP.q='';
+  CTB.open('ctgadd','Zu Gruppe hinzufügen',`<p class="muted" style="margin-top:0">${plural(ids.length,'Kontakt','Kontakte')}</p><label for="ctgAq">Gruppe</label>
+    <input id="ctgAq" type="text" autocomplete="off" maxlength="80" placeholder="Gruppe wählen oder neuen Namen eingeben" aria-describedby="ctgAi" oninput="ctgAddType()" onkeydown="if(event.key==='Enter'&&!$('ctgAok').disabled)$('ctgAok').click()">
+    <p id="ctgAi" class="muted" role="status" style="margin:6px 0 0;font-size:13px;min-height:1.4em"></p><p id="ctgAe" class="err" hidden></p><div id="ctgAl" style="margin-top:8px"></div>`,
+    {level:CTB.level('ct')+1,done:'Abbrechen',okRight:true,acts:'<button type="button" class="pri" id="ctgAok" disabled onclick="act(ctgAddDo)">Hinzufügen</button>'});ctgAddDraw();$('ctgAq').focus({preventScroll:true})}
+const ctgAddName=()=>$('ctgAq').value.trim().replace(/\s+/g,' '),ctgAddAll=g=>CTP.add.every(i=>g.members.includes(i));
+// genau getippter Name = bestehende Gruppe, damit keine zweite mit gleichem Namen entsteht
+function ctgAddType(){const n=ctgAddName().toLowerCase(),L=n?CTS.groups.filter(x=>x.name.toLowerCase()===n):[],g=L.find(x=>!ctgAddAll(x))||L[0];CTP.q=$('ctgAq').value;CTP.gid=g?g.id:'';ctgAddDraw()}
+function ctgAddPick(id){CTP.gid=CTP.gid===id?'':id;$('ctgAq').value=CTP.gid?ctgBy(id).name:'';if(!CTP.gid)CTP.q='';ctgAddDraw()}
+function ctgAddDraw(){const el=$('ctgAl');if(!el)return;const w=norm(CTP.q).split(/\s+/).filter(Boolean),n=ctgAddName(),s=CTP.gid&&ctgBy(CTP.gid),all=s&&ctgAddAll(s);
+  el.innerHTML=CTS.groups.filter(g=>w.every(x=>norm(g.name).includes(x))).map(g=>{const d=ctgAddAll(g),on=g.id===CTP.gid;
+    return `<div class="famRow mkSaPick${on?' on':''}"${d?' aria-disabled="true" style="opacity:.55"':` role="button" aria-pressed="${on}" onclick="ctgAddPick('${g.id}')"`}>${ctgAv(g,32)}<span class="famText"><strong translate="no">${esc(g.name)}</strong><span class="famSub">${d?'schon dabei':plural(g.members.length,'Mitglied','Mitglieder')}</span></span></div>`}).join('')||`<p class="muted">${CTS.groups.length?'Keine Gruppe gefunden.':'Noch keine Personengruppen.'}</p>`;
+  $('ctgAe').hidden=true;$('ctgAi').textContent=all?'Schon in dieser Gruppe.':s||!n?'':`Neue Gruppe «${n}» wird angelegt.`;
+  $('ctgAok').textContent=s||!n?'Hinzufügen':'Neue Gruppe anlegen';$('ctgAok').disabled=!n||!!all}
+async function ctgAddDo(){const g=CTP.gid&&ctgBy(CTP.gid),n=ctgAddName();if(!g&&!n)return;
+  try{if(g)await ctSend(`/api/contact-groups/${g.id}`,'PUT',{members:[...new Set([...g.members,...CTP.add])]});else await ctSend('/api/contact-groups','POST',{name:n,members:CTP.add})}
+  catch(e){$('ctgAe').textContent=e.message;$('ctgAe').hidden=false;return}
+  formClose(CTB,'ctgadd');await ctgAfter();toast(g?'✓ zur Gruppe hinzugefügt':'✓ Gruppe angelegt','ok',2500)}
+async function ctgRule(id){if(CTB.level('pgpick')>=0){formClose(CTB,'pgpick');return}await ctPeople();const g=ctgBy(id);if(!g)return;
+  const c=PG.cur={ct:id,label:g.name,rule:ctgTo(g.rule),gone:[],ids:ctgFaces(g).map(x=>'ct:'+x)};FE.pg={};
+  CTB.open('pgpick','Fotoauswahl: '+g.name,'<p class="muted" style="margin:0 0 8px">Fotos mit</p><div id="pgTree" data-fe="pg"></div>',
+    {level:ctTop()+1,w:460,acts:'<button type="button" class="danger" onclick="pgClear()">Auswahl leeren</button>',onClose:()=>{pgTidy();ctgRuleNow(c);if(PG.cur===c)PG.cur=null}});pgB2()}
+function ctgRuleSave(c){c.dirty=true;clearTimeout(c.t);c.t=setTimeout(()=>ctgRuleNow(c),400)}
+function ctgRuleNow(c){clearTimeout(c.t);if(!c.dirty)return;c.dirty=false;const rule=ctgFrom(brTidy(c.rule));PG.busy=PG.busy.then(()=>act(()=>ctgPut(c.ct,{rule})))}
+function ctgSaNew(id){const g=ctgBy(id);if(g)ctEditNew(g.name,g.name,{ctg:id,label:g.name},{pgroup:id})}
+async function ctgDel(){const g=CTG_SEL&&ctgBy(CTG_SEL);if(!g)return;
+  if(!await askBar(`Gruppe «${g.name}» löschen? ${g.uses?ctgUses(g.uses)+' ':''}${CTG_DELT}`,{ok:'Löschen',danger:true}))return;
+  await j(`/api/contact-groups/${g.id}`,{method:'DELETE'});CTB.close(0);await ctgAfter()}
 // Sperre: ein Schalter für alle Apps. Ältere Sperren für nur eine App bleiben gültig, werden gezeigt und lassen sich hier
 // nur aufheben, wenn sie von dieser App stammen.
 function ctLockShow(c){const it=CT.items.find(x=>x.id===c.id)||c,db=c.disabled_brands||{},own=(db[CTH.brand]||{}).on,lo=(it.local||{}).on;
-  const glob=!!(c.disabled||{}).on||!!(it.blocked&&!own&&!lo),chip=ctChip(it),t=$('ctTopSt');t.innerHTML=chip;t.hidden=!chip;
+  const glob=!!(c.disabled||{}).on||!!(it.blocked&&!own&&!lo),el=$('ctLock');if(!el)return;
   const old=(sc,txt)=>`<p class="ctOld"><span>${txt}</span> <button type="button" data-s="${sc}">Aufheben</button></p>`;
-  const el=$('ctLock');el.innerHTML=`<h3>Sperre</h3><label class="swRow"><span>Kontakt sperren</span><input type="checkbox" class="sw" role="switch" id="ctBlk"${glob?' checked':''}></label>
-<p class="muted" style="font-size:13px">Keine Einladungen mehr, neue Anfragen werden automatisch abgelehnt.</p>
+  el.innerHTML=`<div class="ctStat"><label class="swRow"><span>Kontakt sperren</span><input type="checkbox" class="sw" role="switch" id="ctBlk"${glob?' checked':''}></label>
+<p class="muted">${glob&&(c.disabled||{}).on&&c.disabled.at?`<span>Gesperrt seit ${new Date(c.disabled.at).toLocaleDateString(LOC,{dateStyle:'medium'})}.</span> `:''}<span>Keine Einladungen mehr, neue Anfragen werden automatisch abgelehnt.</span></p>
 ${own?old('brand','Nur für Smart gesperrt.'):''}${lo?old('local','Nur hier gesperrt, ohne Abgleich.'):''}
-${Object.entries(db).filter(([b,m])=>b!==CTH.brand&&m&&m.on).map(([b])=>`<p class="ctOld muted">${esc(`Nur für ${ctBrand(b)} gesperrt. Aufheben geht dort.`)}</p>`).join('')}`;
+${Object.entries(db).filter(([b,m])=>b!==CTH.brand&&m&&m.on).map(([b])=>`<p class="ctOld muted">${esc(`Nur für ${ctBrand(b)} gesperrt. Aufheben geht dort.`)}</p>`).join('')}</div>`;
   const set=async(on,scope)=>{const n=await ctSend(`/api/contacts/${c.id}/disable`,'POST',{on,scope});await ctLoad(true);
     if(CT_SEL===c.id)ctLockShow(n);toast(on?'✓ Kontakt gesperrt':'✓ Sperre aufgehoben','ok')};
   $('ctBlk').onchange=e=>act(async()=>{const x=e.target;try{await set(x.checked,'global')}catch(err){x.checked=!x.checked;throw err}});
   el.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>act(()=>set(false,b.dataset.s)))}
-async function ctExport(){if(!CT_SEL)return;const d=await j(`/api/contacts/${CT_SEL}/export`);
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));
-  a.download=`kontakt-${(d.contact.first||'')}-${(d.contact.last||'')}.json`.toLowerCase().replace(/[^a-z0-9.-]+/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-async function ctDel(){if(!CT_SEL)return;const c=CT.items.find(x=>x.id===CT_SEL)||{};
-  if(!await askBar(`${ctName(c)} löschen? Der Kontakt und seine Anfragen verschwinden in allen Apps.`,{ok:'Löschen',danger:true}))return;
-  await j(`/api/contacts/${CT_SEL}`,{method:'DELETE'});CTB.close(0);await ctLoad()}
-function ctNew(){if(VIEW!=='kontakte')view('kontakte',1);CT_SEL=null;
-  CTB.open('ct','Neuer Kontakt',`<div class="ctDet">${ctFields({lang:'de'},'ctN')}</div>`,{level:0,kicker:'Kontakt',
+function ctNew(){if(VIEW!=='kontakte')view('kontakte',1);CTB.close(0);CT_TAB='k';
+  CTB.open('ct','Neuer Kontakt',`<div class="ctDet">${ctFields({lang:'de'},'ctN')}<p class="muted" style="font-size:13px">Pflicht ist nur der Vorname. Ohne E-Mail oder Nachname bleibt der Kontakt in Smart-Album und wird nicht abgeglichen.</p></div>`,{level:0,kicker:'Kontakt',
     acts:`<button class="pri" type="button" onclick="act(ctAdd)">Anlegen</button>`});$('ctNfirst').focus()}
 // E-Mail schon vergeben: neben dem Feldfehler der Weg zum vorhandenen Kontakt oder zur offenen Anfrage
 function ctTaken(pre,e){const b=e.body||{},p=$(pre+'emailErr');if(b.error!=='emailTaken'||!b.id||!p)return;
-  const c=CT.items.find(x=>x.id===b.id),r=ctOpenReq(b.id);if(!(c&&ctReal(c))&&!r)return;
-  const a=document.createElement('button');a.type='button';a.style.marginLeft='8px';const real=c&&ctReal(c);
+  const c=ctBy(b.id),r=ctOpenReq(b.id);if(!c&&!r)return;
+  const a=document.createElement('button');a.type='button';a.style.marginLeft='8px';const real=!!c;
   a.textContent=real?'Kontakt öffnen':'Anfrage öffnen';a.onclick=()=>act(()=>real?ctOpen(b.id):ctReqOpen(r.id));p.append(a)}
 async function ctAdd(){const v=ctVals('ctN');let c;
-  try{c=await ctSend('/api/contacts','POST',v)}
+  const inc=!String(v.email||'').trim()||!String(v.last||'').trim();
+  try{c=inc?(await ctSend('/api/contact-smart/incomplete','POST',v)).item:await ctSend('/api/contacts','POST',v)}
   catch(x){const b=x.body||{};
-    if(b.error==='emailTaken'&&b.id){await ctLoad();const o=CT.items.find(i=>i.id===b.id);
+    if(!inc&&b.error==='emailTaken'&&b.id){await ctLoad();const o=CT.items.find(i=>i.id===b.id);
       // Rest einer abgelehnten Anfrage: kein Kontakt in der Liste, darum diesen Eintrag mit den neuen Angaben zum Kontakt machen
       if(o&&!ctReal(o)&&!ctOpenReq(o.id)){await ctSend(`/api/contacts/${o.id}`,'PUT',{...o,...v});c=await ctSend(`/api/contacts/${o.id}/state`,'POST',{state:'active'})}}
     if(!c){if(ctFieldErr('ctN',x)){ctTaken('ctN',x);return}throw x}}
@@ -2431,17 +2864,20 @@ async function saDel(id,lid){const l=SA.det[id].links.find(x=>x.id===lid);
   await j('/api/share/'+lid,{method:'DELETE'});await saAfter(id)}
 // Dialog «Links erstellen»: mehrere Personen, je ein Link, gemeinsame Einstellungen
 // 1.0.108 (Mockup P7): entweder Personen oder ein allgemeiner Link; «Link(s) erstellen» legt an und zeigt die Links darunter,
-// «Fertig» schliesst. Neu geladen wird beim Schliessen, falls etwas angelegt wurde (auch mit Abbrechen).
-const NL={id:null,sel:new Set(),has:new Set(),B:null,m:'p',run:0,made:0};
-function nlOpen(id,B=SB,o={}){const d=SA.det[id];NL.id=id;NL.B=B;NL.has=new Set(d.links.map(l=>l.code).filter(Boolean));NL.sel=new Set((o.pre||[]).filter(c=>!NL.has.has(c)));NL.fix=null;$('nlBtn').disabled=false;  /* nach Teilen aus der Person blieb er gesperrt (1.0.124) */
+// «Fertig» schliesst. Seit 1.0.241 ein Hauptknopf in der Fusszeile: ohne Auswahl und nach dem Anlegen «Fertig», sonst «Link(s) erstellen». Neu geladen wird beim Schliessen, falls etwas angelegt wurde (auch mit Abbrechen).
+const NL={id:null,sel:new Set(),has:new Set(),B:null,m:'p',run:0,made:0,done:0};
+const nlN=()=>NL.done?0:NL.fix?NL.fix.codes.length*NL.fix.aids.length:NL.m==='a'?1:NL.sel.size;
+function nlFoot(){const b=$('nlFin'),n=nlN();if(b){b.disabled=!!NL.busy;b.textContent=!n?'Fertig':n===1?'Link erstellen':`Links erstellen (${n})`}}
+async function nlGo(){if(!nlN())return formClose(NL.B,'nl');NL.busy=true;nlFoot();try{await nlSave()}finally{NL.busy=false;nlFoot()}}
+function nlOpen(id,B=SB,o={}){const d=SA.det[id];NL.id=id;NL.B=B;NL.has=new Set(d.links.map(l=>l.code).filter(Boolean));NL.sel=new Set((o.pre||[]).filter(c=>!NL.has.has(c)));NL.fix=null;NL.done=false;
   $('nlFix').hidden=true;$('nlAlbum').hidden=false;$('nlPwBox').hidden=false;$('nlPwFix').hidden=true;$('nlPwL').textContent='Passwort (optional)';
   $('nlAlbum').textContent='Album: '+d.name;$('nlQ').value='';$('nlDl').checked=false;$('nlMeta').checked=true;nlMode('p');$('nlModeRow').hidden=!!(o.pre&&o.pre.length);
   $('nlRes').innerHTML='';$('nlRes').hidden=true;const run=++NL.run;
   fromSet('nlFrom');$('nlDur').value='7';durSet('nlDur','nlExp','nlFrom');$('nlPw').value='';$('nlErr').textContent='';
-  formPanel(B,'nl','Teilen mit…','nlForm',{level:o.lv??B.level('alb')+1,ok:['Fertig',"formClose(NL.B,'nl')",'nlFin'],onClose:()=>nlAfter(B,id,run)});nlRender()}
+  formPanel(B,'nl','Teilen mit…','nlForm',{level:o.lv??B.level('alb')+1,ok:['Fertig','act(nlGo)','nlFin'],onClose:()=>nlAfter(B,id,run)});nlRender()}
 // P7 aus der Person (1.0.109): Personen und Alben stehen fest, ein Link pro Person und Album; Passwort der Person gilt
-function nlFix(codes,aids,lv){const ps=codes.map(rcBy).filter(Boolean);if(!ps.length||!aids.length)return;
-  NL.fix={codes:ps.map(p=>p.code),aids:[...aids]};NL.id=null;NL.B=RB;NL.sel=new Set();NL.has=new Set();NL.m='p';
+function nlFix(codes,aids,lv,B=RB){const ps=codes.map(rcBy).filter(Boolean);if(!ps.length||!aids.length)return;
+  NL.fix={codes:ps.map(p=>p.code),aids:[...aids]};NL.done=false;NL.id=null;NL.B=B;NL.sel=new Set();NL.has=new Set();NL.m='p';
   const al=aids.map(id=>(SH.albums.find(a=>a.id===id)||{name:id}).name);
   $('nlAlbum').hidden=$('nlModeRow').hidden=$('nlPers').hidden=$('nlAnon').hidden=true;
   $('nlFix').innerHTML=`<dt>Album</dt><dd translate="no">${al.length===1?esc(al[0]):al.length+' Alben: '+esc(al.join(', '))}</dd><dt>Personen</dt><dd translate="no">${esc(ps.map(p=>p.label).join(', '))}</dd>`;$('nlFix').hidden=false;
@@ -2449,38 +2885,51 @@ function nlFix(codes,aids,lv){const ps=codes.map(rcBy).filter(Boolean);if(!ps.le
   $('nlPwBox').hidden=!no.length;$('nlPwFix').hidden=!pw.length;
   $('nlPwFix').textContent=no.length?'Eigenes Passwort: '+pw.map(p=>p.label).join(', '):'Passwort der Person – gilt für alle ihre Links, ändern bei der Person.';
   $('nlPwL').textContent=pw.length&&no.length?`Passwort für ${no.map(p=>p.label).join(', ')} (optional)`:'Passwort (optional)';
-  $('nlBtn').textContent=ps.length*aids.length===1?'Link erstellen':'Links erstellen';$('nlBtn').disabled=false;
   $('nlDl').checked=false;$('nlMeta').checked=true;$('nlRes').innerHTML='';$('nlRes').hidden=true;const run=++NL.run;
   fromSet('nlFrom');$('nlDur').value='7';durSet('nlDur','nlExp','nlFrom');$('nlPw').value='';$('nlErr').textContent='';
-  formPanel(RB,'nl',ps.length===1?'Teilen mit '+ps[0].label:`Teilen mit ${ps.length} Personen`,'nlForm',{level:lv,ok:['Fertig',"formClose(NL.B,'nl')",'nlFin'],onClose:()=>nlAfter(RB,null,run)})}
+  formPanel(B,'nl',ps.length===1?'Teilen mit '+ps[0].label:`Teilen mit ${ps.length} Personen`,'nlForm',{level:lv,ok:['Fertig','act(nlGo)','nlFin'],onClose:()=>nlAfter(B,null,run)});nlFoot()}
 async function nlFixSave(){const f=NL.fix,body={codes:f.codes,withoutPerson:false,allowDownload:$('nlDl').checked,showMetadata:$('nlMeta').checked,
     expiresAt:$('nlExp').value,password:$('nlPwBox').hidden?'':$('nlPw').value,validFrom:$('nlFrom').value};
   const fe=fromErr(body);if(fe){$('nlErr').textContent=fe;return}
-  const nm=c=>(rcBy(c)||{}).label||c,rows=[],err=[];$('nlBtn').disabled=true;
+  const nm=c=>(rcBy(c)||{}).label||c,rows=[],err=[],lost=[];
   for(const aid of f.aids){const an=(SH.albums.find(a=>a.id===aid)||{name:aid}).name;
     try{const r=await j('/api/links',{method:'POST',quiet:true,body:JSON.stringify({albumId:aid,...body})});
       rows.push(...r.links.map(x=>`<dt>${esc(nm(x.code))} · <span translate="no">${esc(an)}</span></dt><dd class="kvLink"><a class="u" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.url)}">${esc(String(x.url).replace(/^https?:\/\//,''))}</a>${copyBtn(x.url)}</dd>`))}
-    catch(e){err.push(an+': '+e.message)}}
-  if(rows.length){NL.made=NL.run;umTrack('Geteilt',{quelle:'app',art:'link'})}$('nlErr').textContent=err.join(' · ');
-  $('nlRes').insertAdjacentHTML('beforeend',rows.join(''));$('nlRes').hidden=!rows.length;if(err.length)$('nlBtn').disabled=false}
+    catch(e){if(e.lost)lost.push(aid);err.push(`<div><span translate="no">${esc(an)}</span>: ${linkErrH(e,true)}</div>`)}}
+  if(rows.length){NL.made=NL.run;umTrack('Geteilt',{quelle:'app',art:'link'})}$('nlErr').innerHTML=err.join('');
+  $('nlRes').insertAdjacentHTML('beforeend',rows.join(''));$('nlRes').hidden=!rows.length;NL.done=!err.length;
+  if(lost.length)await nlLost(lost.flatMap(a=>f.codes.map(c=>[a,c])),null,err.length>lost.length)}
+// Antwort verloren (1.0.241): Blades neu laden, bis die Links da sind. Der Server arbeitet nach einem 504 oft noch weiter, darum mehrmals.
+// need = [Album, Code] ('' = allgemeiner Link, neu gegenüber old); was besteht, fällt aus der Auswahl. more = daneben gab es echte Fehler
+async function nlLost(need,old,more){const run=NL.run,B=NL.B,fix=NL.fix;NL.made=run;const live=()=>NL.run===run&&B.level('nl')>=0;
+  const has=([a,c])=>((SA.det[a]||{}).links||[]).some(l=>c?l.code===c&&!l.expired&&!l.off:!l.code&&!old.has(l.id));
+  const step=async later=>{for(const a of new Set(need.map(x=>x[0])))await saLoad(a);await loadShare();if(B===AB)await refresh();
+    if(later&&NL.busy)return true;if(!live()){need=need.filter(x=>!has(x));return !need.length}
+    if(!fix){(SA.det[NL.id].links||[]).forEach(l=>l.code&&NL.has.add(l.code));NL.has.forEach(c=>NL.sel.delete(c));nlRender()}
+    need=need.filter(x=>!has(x));if(need.length)return false;
+    if(!more){$('nlErr').innerHTML='<span class="fine">Geteilt. Die Antwort kam zu spät, die Links sind aber angelegt.</span>';NL.done=fix?true:NL.m==='a'?!!old:!NL.sel.size}
+    nlFoot();return true};
+  if(await step())return;
+  (async()=>{for(const s of [2,3,5,10,20,30]){await new Promise(f=>setTimeout(f,s*1000));if(NL.run!==run||NL.busy||await step(true))return}})().catch(()=>{})}
 function nlMode(m){NL.m=m;document.querySelectorAll('#nlMode button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
-  $('nlPers').hidden=m==='a';$('nlAnon').hidden=m!=='a';$('nlBtn').textContent=m==='a'?'Link erstellen':'Links erstellen';$('nlErr').textContent=''}
+  $('nlPers').hidden=m==='a';$('nlAnon').hidden=m!=='a';$('nlErr').textContent='';NL.done=false;nlFoot()}
 function nlRender(){const w=norm($('nlQ').value).split(/\s+/).filter(Boolean);
   const hit=p=>w.every(x=>norm(p.label+' '+p.name+' '+p.code+' '+p.albums.map(a=>a.title).join(' ')).includes(x));
   $('nlPeople').innerHTML=SH.people.filter(p=>NL.sel.has(p.code)||hit(p)).map(p=>NL.has.has(p.code)
     ?`<div class="p has" title="sieht dieses Album schon">${av(p)}${esc(p.label)}<small>✓ geteilt</small></div>`
-    :`<div class="p${NL.sel.has(p.code)?' on':''}" onclick="nlToggle('${esc(p.code)}')">${av(p)}${esc(p.label)}<small>${p.albums.length} Alben</small></div>`).join('')
+    :`<div class="p${NL.sel.has(p.code)?' on':''}" onclick="nlToggle('${esc(p.code)}')">${av(p)}${esc(p.label)}<small>${plural(p.albums.length,'Album','Alben')}</small></div>`).join('')
     ||'<div class="muted">Keine Person gefunden.</div>';
-  $('nlN').textContent=NL.sel.size?`${NL.sel.size} gewählt`:''}
-function nlToggle(c){NL.sel.has(c)?NL.sel.delete(c):NL.sel.add(c);nlRender()}
+  $('nlN').textContent=NL.sel.size?`${NL.sel.size} gewählt`:'';nlFoot()}
+function nlToggle(c){NL.done=false;NL.sel.has(c)?NL.sel.delete(c):NL.sel.add(c);nlRender()}
 async function nlSave(){if(NL.fix)return nlFixSave();const id=NL.id,a=NL.m==='a',body={albumId:id,codes:a?[]:[...NL.sel],withoutPerson:a,
     allowDownload:$('nlDl').checked,showMetadata:$('nlMeta').checked,expiresAt:$('nlExp').value,password:$('nlPw').value,validFrom:$('nlFrom').value};
   if(!a&&!body.codes.length){$('nlErr').textContent='Bitte mindestens eine Person wählen (oder «Allgemeiner Link»).';return}
   const fe=fromErr(body);if(fe){$('nlErr').textContent=fe;return}
-  let r;try{r=await j('/api/links',{method:'POST',body:JSON.stringify(body)})}catch(e){$('nlErr').textContent=e.message;return}
+  const old=new Set(((SA.det[id]||{}).links||[]).map(l=>l.id));let r;$('nlErr').textContent='';
+  try{r=await j('/api/links',{method:'POST',body:JSON.stringify(body)})}catch(e){$('nlErr').innerHTML=linkErrH(e,!a);if(e.lost)await nlLost(a?[[id,'']]:body.codes.map(c=>[id,c]),a&&old);return}
   umTrack('Geteilt',{quelle:'app',art:'link'});NL.made=NL.run;$('nlErr').textContent='';const nm=c=>c?((SH&&SH.people.find(p=>p.code===c))||{}).label||c:'Allgemein';
   $('nlRes').insertAdjacentHTML('beforeend',r.links.map(x=>`<dt>${esc(nm(x.code))}</dt><dd class="kvLink"><a class="u" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.url)}">${esc(String(x.url).replace(/^https?:\/\//,''))}</a>${copyBtn(x.url)}</dd>`).join(''));
-  $('nlRes').hidden=false;body.codes.forEach(c=>NL.has.add(c));NL.sel.clear();nlRender()}
+  $('nlRes').hidden=false;body.codes.forEach(c=>NL.has.add(c));NL.sel.clear();NL.done=true;nlRender()}
 async function nlAfter(B,id,run){if(NL.made!==run)return;NL.made=0;
   if(B===SB)await saAfter(id);else if(B===AB){await saLoad(id);SH=null;await refresh()}
   else{if(id)await saLoad(id);await loadShare()}}
@@ -2773,7 +3222,7 @@ async function sqRun(){const s=SQ;if(!s)return;$('sqErr').textContent='';
     body.new={name,description:$('sqDesc').value.trim(),cover:s.cover}}
   else if(s.mode==='tag'){if(!s.tag){$('sqErr').textContent='Tag wählen';return}body.tag=s.tag}
   else if(s.mode==='zip'){const z=zipBody($('sqErr'));if(!z)return;
-    const r=await j('/api/zip',{method:'POST',body:JSON.stringify({...body,...z})});if(SQ!==s)return;umTrack('Erstellt',{art:'zip'});zipDone(r);return}
+    const r=await j('/api/zip',{method:'POST',body:JSON.stringify({...body,...z})});if(SQ!==s)return;umTrack('Erstellt',{art:'zip'});if(z.to)ctLoad(true).catch(()=>{});zipDone(r);return}
   else{if(!s.target){$('sqErr').textContent='Album wählen';return}body.target=s.target}
   const r=await j('/api/search-album/run',{method:'POST',body:JSON.stringify(body)});if(SQ!==s)return;
   s.res=r;s.sh=null;SH=null;sqDone();acRecent().catch(()=>{})}
@@ -2801,6 +3250,7 @@ function zipFields(title){ZIPC='original';return `<label for="zipT">Titel</label
   <label class="chk" style="margin-top:8px"><input id="zipS" type="checkbox"> Aufnahmeort entfernen (GPS bei JPEG; Kamera und Ausrichtung bleiben)</label>
   <label for="zipD">Gültig</label><select id="zipD"><option value="1">1 Tag</option><option value="7" selected>7 Tage</option><option value="30">30 Tage</option></select>
   <label for="zipP">Passwort</label><div class="row" style="gap:6px"><input id="zipP" type="text" autocomplete="off" minlength="6" maxlength="100" style="flex:1"><button type="button" onclick="zipNewPw()" title="Neuer Vorschlag">↻</button></div>
+  ${toNew('zipTo')}
   <p class="muted" style="margin:4px 0 0">Gilt bis 23:59 Uhr des letzten Tages. Danach löscht die App das ZIP selbst.</p>`}
 let ZIPC='original';
 function zipContent(c){ZIPC=c;$('zipCO').classList.toggle('on',c==='original');$('zipCP').classList.toggle('on',c==='preview');
@@ -2815,7 +3265,7 @@ async function zipCheck(sel,el,live){const seq=(zipCheck.n=(zipCheck.n||0)+1);el
   catch(e){if(live())el.innerHTML=`<span class="err">${esc(e.message)}</span>`}}
 function zipBody(err){const title=$('zipT').value.trim(),pw=$('zipP').value.trim();
   if(!title){err.textContent='Titel fehlt';return null}if(pw.length<6){err.textContent='Passwort: mindestens 6 Zeichen';return null}
-  return {title,password:pw,days:+$('zipD').value,content:ZIPC,strip:$('zipS').checked}}
+  return {title,password:pw,days:+$('zipD').value,content:ZIPC,strip:$('zipS').checked,to:$('zipTo').value}}
 function zipDone(r){const z=r.zip;ZIPSEL=z.id;ZIPNEW=z.id;ZIPL=null;
   QB.open('fertig',z.title,`<div id="zipProg" class="ok box">ZIP wird gebaut …</div><p class="muted">Danach öffnet sich gleich das Teilen-Panel mit Link, Passwort und QR-Code.</p>`,{level:3,kicker:'ZIP-Download'});zipLoad()}
 // Fortschritt wie beim Album: Fotos x/y und MB; fertig → direkt Teilen
@@ -2872,7 +3322,7 @@ function zipViewsHtml(){const zs=ZIPL.zips,top=(k,l)=>zs.filter(z=>z[k]).sort((a
 function zipViews(){ZB.open('zviews','Aufrufe',zipViewsHtml(),{level:0,kicker:'ZIP-Downloads'})}
 function zipRender(){const L=ZIPL;if(!$('zipMain')||!L)return;$('zipList').style.display='none';$('zipMain').style.display='';const u=L.usage;
   const w=norm($('zipQ').value).split(/\s+/).filter(Boolean),fs=[...ZIPF].map(k=>ZIPFILT[k][1]);
-  const list=sortRows(L.zips.filter(z=>fs.every(f=>f(z))&&w.every(x=>norm([z.title,z.by].join(' ')).includes(x))),ZIPSORT,ZIPKEYS);
+  const list=sortRows(L.zips.filter(z=>fs.every(f=>f(z))&&w.every(x=>norm([z.title,z.by,z.to&&z.to.name].join(' ')).includes(x))),ZIPSORT,ZIPKEYS);
   zipMon();
   $('zipF').innerHTML=`<button type="button" class="fchip${ZIPF.size?'':' on'}" onclick="ZIPF.clear();zipRender()">alle <span style="opacity:.7">${L.zips.length}</span></button>`
     +Object.entries(ZIPFILT).map(([k,[t,f]])=>{const n=L.zips.filter(f).length;return !n&&!ZIPF.has(k)&&(k==='build'||k==='err')?'':`<button type="button" class="fchip${ZIPF.has(k)?' on':''}" onclick="zipFilt('${k}')">${t} <span style="opacity:.7">${n}</span></button>`}).join('');
@@ -2880,7 +3330,7 @@ function zipRender(){const L=ZIPL;if(!$('zipMain')||!L)return;$('zipList').style
   const sel=ZB.level('zdet')>=0?ZIPSEL:'';
   $('zipHead').innerHTML='<tr>'+ZIPCOLS.map(([k,t,cls])=>sortTh(t,k,ZIPSORT,'zipSortBy',cls)).join('')+'</tr>';
   $('zipTb').innerHTML=list.map(z=>`<tr class="r${z.id===sel?' sel':''}" onclick="zipOpen('${esc(z.id)}')">
-    <td><b title="${esc(z.title)}">${esc(z.title)}</b><br><span class="muted">${esc(zipMedia(z))}${z.by?' · '+esc(z.by):''}</span></td>
+    <td><b title="${esc(z.title)}">${esc(z.title)}</b><br><span class="muted">${esc(zipMedia(z))}${z.by?' · '+esc(z.by):''}</span>${toLine(z)}</td>
     <td>${zipUntil(z)}</td><td class="hs nw">${esc(zipWhen(z.created))}</td><td class="num nw">${z.size?zipB(z.size):z.estimate?'ca. '+zipB(z.estimate):'–'}</td>
     <td class="hs${z.status==='error'?' err':' muted'}">${esc(zipSt(z))}</td><td class="num">${z.downloads||''}</td><td class="num hs">${z.views||''}</td></tr>`).join('')
     ||`<tr><td colspan="7" class="muted">${L.zips.length?'Kein ZIP-Download gefunden.':'Noch keine ZIP-Downloads. Oben rechts «+ ZIP-Download» erstellt einen aus einer Suche.'}</td></tr>`;
@@ -2893,6 +3343,7 @@ function zipOpen(id,keep){const z=ZIPL&&ZIPL.zips.find(x=>x.id===id);if(!z)retur
   const ok=z.status==='ready',i=esc(id),row=(k,v)=>`<dt>${k}</dt><dd>${v}</dd>`;
   const bd=`<dl class="abKv kvW">${row('Stand',esc(zipSt(z))+(z.error?'<small class="kvHint err">'+esc(z.error)+'</small>':''))}
       ${row('Erstellt',esc(zipWhen(z.created))+(z.by?` <span class="muted">von ${esc(z.by)}</span>`:''))}
+      ${z.to&&z.to.id?row('Für',`<span translate="no">${esc(z.to.name)}</span>`):''}
       ${row('Inhalt',esc(zipMedia(z))+`<small class="muted kvHint">${z.content==='preview'?'Vorschau':'Originale'}${z.strip?' · ohne Aufnahmeort':''}${z.skipped?` · ${z.skipped} übersprungen`:''}</small>`)}
       ${row('Grösse',z.size?zipB(z.size):z.estimate?'ca. '+zipB(z.estimate):'–')}
       ${row('Download gültig',ok&&z.off?'nein, deaktiviert'+(z.offSince?' seit '+esc(zipWhen(z.offSince)):''):ok?'ja':z.status==='expired'?'nein, abgelaufen':'noch nicht, '+esc(zipSt(z)))}
@@ -2916,6 +3367,7 @@ function zipShareHtml(z){const i=esc(z.id),ok=z.status==='ready',u=esc(z.url),go
       ${z.off?`<p class="err">Der Link ist deaktiviert${z.offSince?' seit '+esc(zipWhen(z.offSince)):''}. Wer ihn öffnet, sieht «zurzeit nicht aktiv».</p>`:ok||gone?'':`<p class="muted">Der Link funktioniert, sobald das ZIP fertig ist (${esc(zipSt(z))}).</p>`}
       <p class="muted">Link und Passwort am besten auf getrennten Wegen schicken.</p>
       <div class="btnRow" style="margin-top:8px">${navigator.share?`<button type="button" onclick="zipNavShare('${i}')">Link teilen</button>`:''}${ok?`<a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">Per WhatsApp senden</a>`:''}<button type="button" onclick="$('zipQr').scrollIntoView({block:'nearest'})">QR</button></div></div>
+    ${toSec('zip',z)}
     <div class="paneSection" id="zipQr"><h4>QR-Code</h4><img class="qr" src="/api/zip/${i}/qr" alt="QR-Code zum Link">
       <div class="btnRow" style="margin-top:6px"><a class="btn" href="/api/zip/${i}/qr" download="zip-qr.svg">QR-Code herunterladen</a></div></div>
     <div class="paneSection"><h4>Link verwalten</h4><div class="btnRow">${gone?'':`<button type="button" onclick="zipDo(zipPw,'${i}')">Passwort ändern</button>`}${ok?`<button type="button" onclick="zipDo(zipOff,'${i}',${!z.off})">${z.off?'Link aktivieren':'Link deaktivieren'}</button>`:''}<button type="button" class="danger" onclick="zipDo(zipDel,'${i}')">ZIP-Download löschen</button></div>
@@ -2932,6 +3384,18 @@ async function zipPw(id){const z=ZIPL&&ZIPL.zips.find(x=>x.id===id);if(!z)return
 async function zipOff(id,off){const z=ZIPL&&ZIPL.zips.find(x=>x.id===id);
   if(off&&!await askBar(`Link «${z?z.title:''}» deaktivieren? Wer ihn öffnet, sieht «zurzeit nicht aktiv». Das ZIP bleibt, Aktivieren gibt ihn wieder frei.`,{ok:'Deaktivieren'}))return;
   await j(`/api/zip/${id}`,{method:'PUT',body:JSON.stringify({off})});toast(off?'✓ Link deaktiviert':'✓ Link aktiviert','ok',2500);await zipAfter()}
+// Empfänger von ZIP-Download und Upload-Bereich (Roger 23.12.2026): freiwillig, ohne Zuweisung bleibt der Link anonym
+function toOpts(cur){const o=(id,n)=>`<option value="${esc(id)}" translate="no"${id===cur?' selected':''}>${esc(n)}</option>`,by=(x,y)=>x.localeCompare(y,LOC);
+  const G=[...CTS.groups].sort((x,y)=>by(x.name,y.name)),C=ctAll().filter(c=>!c.blocked||c.id===cur).sort((x,y)=>by(ctName(x),ctName(y)));
+  return '<option value="">Niemand (anonym)</option>'+(G.length?`<optgroup label="${T('Gruppen')}">${G.map(g=>o(g.id,g.name)).join('')}</optgroup>`:'')+(C.length?`<optgroup label="${T('Kontakte')}">${C.map(c=>o(c.id,ctName(c))).join('')}</optgroup>`:'')}
+const toNew=id=>`<label for="${id}">Kontakt oder Gruppe</label><select id="${id}">${toOpts('')}</select>
+  <p class="muted" style="margin:4px 0 0">Freiwillig. Zugewiesen steht der Link beim Kontakt unter «Geteilt», seine Aufrufe unter «Zugang» in der Statistik.</p>`;
+const toSec=(kind,x)=>`<div class="paneSection"><h4>Kontakt oder Gruppe</h4><select aria-label="Kontakt oder Gruppe" onchange="act(()=>toSet('${kind}','${esc(x.id)}',this))">${toOpts(x.to&&x.to.id||'')}</select>
+  <p class="muted">${x.to&&x.to.id?'Steht dort unter «Geteilt». Der Link selbst bleibt gleich, versendet wird nichts.':'Ohne Zuweisung bleibt der Link anonym.'}</p></div>`;
+const toLine=x=>x.to&&x.to.id?`<br><span class="muted"><span>für</span> <span translate="no">${esc(x.to.name)}</span></span>`:'';
+async function toSet(kind,id,el){const to=el.value,zip=kind==='zip';
+  try{await j(zip?`/api/zip/${id}`:`/api/uploads/${id}`,{method:'PUT',body:JSON.stringify({to})});toast(to?'✓ Zugewiesen':'✓ Zuweisung aufgehoben','ok',2500)}
+  finally{await(zip?zipAfter():upAfter());ctLoad(true).catch(()=>{})}}
 // nach jeder Änderung: ZIP-Liste und, falls offen, Geteilte Links neu laden (Detail bleibt offen)
 async function zipAfter(){await zipLoad();if(LK&&LK.links.some(l=>l.type==='ZIP')||VIEW==='links'){await loadLinks();if(LKsel&&LKsel.startsWith('zip:')&&LKST.level('link')>=0)lkOpen(LKsel,LKST.level('link'),LKST)}}
 // Box «Upload-Bereiche» (ME/Roger 15.12.2026): Gäste laden per Link hoch; hier ansehen, auswählen, übernehmen, ZIP, löschen
@@ -2961,17 +3425,17 @@ function upRender(){const L=UPL;if(!$('upMain')||!L)return;$('upList').style.dis
     +`<div class="tile${pc>=.95?' full':pc>=.8?' soon':''}" title="Belegt von der Limite für alle Upload-Bereiche"><b>${esc(zipB(u.bytes))}</b>Speicher von ${esc(zipB(u.totalBytes))} (${Math.round(pc*100)} %)</div>`;
   document.querySelectorAll('#upMon .tile[data-k]').forEach(e=>e.classList.toggle('on',e.dataset.k===''?!UPFS.size:UPFS.size===1&&UPFS.has(e.dataset.k)));
   const w=norm($('upQ').value).split(/\s+/).filter(Boolean),fs=[...UPFS].map(k=>UPF[k][1]);
-  const list=sortRows(us.filter(x=>fs.every(f=>f(x))&&w.every(q=>norm([x.title,x.by].join(' ')).includes(q))),UPSORT,UPKEYS);
+  const list=sortRows(us.filter(x=>fs.every(f=>f(x))&&w.every(q=>norm([x.title,x.by,x.to&&x.to.name].join(' ')).includes(q))),UPSORT,UPKEYS);
   $('upF').innerHTML=`<button type="button" class="fchip${UPFS.size?'':' on'}" onclick="UPFS.clear();upRender()">alle <span style="opacity:.7">${us.length}</span></button>`
     +Object.entries(UPF).map(([k,[tx,f]])=>`<button type="button" class="fchip${UPFS.has(k)?' on':''}" onclick="upFilt('${k}')">${tx} <span style="opacity:.7">${us.filter(f).length}</span></button>`).join('');
   $('upN').textContent=list.length===us.length?plural(list.length,'Upload-Bereich','Upload-Bereiche'):`${list.length} von ${us.length} Upload-Bereichen`;
   const sel=UB.level('udet')>=0?UPSEL:'';
   $('upHead').innerHTML='<tr>'+UPCOLS.map(([k,tx,cls])=>sortTh(tx,k,UPSORT,'upSortBy',cls)).join('')+'</tr>';
   $('upTb').innerHTML=list.map(x=>`<tr class="r${x.id===sel?' sel':''}" onclick="upOpen('${esc(x.id)}')">
-    <td><b title="${esc(x.title)}">${esc(x.title)}</b><br><span class="muted">${x.pw?'Passwort':'ohne Passwort'} · ${x.video?'Fotos und Videos':'nur Fotos'}${x.by?' · '+esc(x.by):''}</span></td>
+    <td><b title="${esc(x.title)}">${esc(x.title)}</b><br><span class="muted">${x.pw?'Passwort':'ohne Passwort'} · ${x.video?'Fotos und Videos':'nur Fotos'}${x.by?' · '+esc(x.by):''}</span>${toLine(x)}</td>
     <td>${upUntil(x)}</td><td class="num">${x.guests||''}</td><td class="num">${x.files||''}</td><td class="num">${x.new?`<span class="pill">${x.new}</span>`:''}</td><td class="num hs">${x.views||''}</td></tr>`).join('')
     ||`<tr><td colspan="6" class="muted">${us.length?'Kein Upload-Bereich gefunden.':'Noch keine Upload-Bereiche. Oben rechts «+ Upload-Bereich» erstellt einen.'}</td></tr>`;
-  const tk=L.task?`<span class="spin"></span> Übernehmen läuft: ${esc(L.task.title)}, ${L.task.done} von ${L.task.count}. `:'';
+  const tk=L.task?`<span class="spin"></span> <span>Übernehmen läuft: ${esc(L.task.title)}, ${L.task.done} von ${L.task.count}.</span> `:'';
   $('upInfo').innerHTML=tk+`Gäste sehen nur ihre eigenen Uploads, nie die der anderen. Abgelaufene Bereiche behalten ihre Dateien, bis sie übernommen oder gelöscht sind.`}
 // Neuer Bereich: Name, offen bis, Fotos/Videos, Grenzen, Passwort (ohne vorgewählt)
 function upNew(){const pw=(UPL&&UPL.password)||'';
@@ -2982,6 +3446,7 @@ function upNew(){const pw=(UPL&&UPL.password)||'';
     <div class="row" style="gap:10px"><div style="flex:1"><label for="upNM">Max. pro Datei (MB)</label><input id="upNM" type="number" min="1" max="2000" value="200"></div><div style="flex:1"><label for="upNF">Max. Dateien im Bereich</label><input id="upNF" type="number" min="1" max="5000" value="500"></div></div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="upNPc" onchange="$('upNPr').hidden=!this.checked"> Passwort verlangen</label>
     <div id="upNPr" class="row" hidden style="margin-top:6px"><input id="upNP" type="text" value="${esc(pw)}" style="flex:1" autocomplete="off"></div>
+    ${toNew('upNTo')}
     <p class="muted">Nach jedem fertigen Upload eines Gastes kommt eine ntfy-Meldung («Clara hat 13 Fotos in … hochgeladen»).</p><p id="upNE" class="err"></p>`,
     {level:0,kicker:'Upload-Bereich',acts:'<button type="button" class="pri" onclick="act(upCreate)">Erstellen</button>',okRight:1});setTimeout(()=>$('upNT')?.focus(),50)}
 // Filter «Dateitypen»: Gruppen wie upload.TYPES; alle an = kein Filter ([])
@@ -2996,8 +3461,8 @@ function upTyVid(id,v){$(id)?.querySelectorAll('[data-v]').forEach(e=>e.hidden=!
 function upSeg(p,v){[0,1].forEach(i=>$(p+i)?.classList.toggle('on',i===v))}
 async function upCreate(){const title=$('upNT').value.trim();if(!title){$('upNE').textContent='Name fehlt';return}
   const vid=$('upNV1').classList.contains('on');let types;try{types=upTyGet('upNTy',vid)}catch(e){$('upNE').textContent=e.message;return}
-  const body={title,days:+$('upND').value,video:vid,types,maxMB:+$('upNM').value,maxFiles:+$('upNF').value,password:$('upNPc').checked?$('upNP').value.trim():''};
-  const r=await j('/api/uploads',{method:'POST',body:JSON.stringify(body)});umTrack('Erstellt',{art:'upload'});toast('✓ Upload-Bereich erstellt','ok',2500);
+  const body={title,days:+$('upND').value,video:vid,types,maxMB:+$('upNM').value,maxFiles:+$('upNF').value,password:$('upNPc').checked?$('upNP').value.trim():'',to:$('upNTo').value};
+  const r=await j('/api/uploads',{method:'POST',body:JSON.stringify(body)});umTrack('Erstellt',{art:'upload'});if(body.to)ctLoad(true).catch(()=>{});toast('✓ Upload-Bereich erstellt','ok',2500);
   UB.close(0);await upLoad();upOpen(r.upload.id);upShare(r.upload.id)}
 // Detail: Kopf mit Link/Stand, Chips, Raster pro Gast (neueste zuerst), Auswahlleiste unten
 async function upOpen(id,keep){try{UPD=await j('/api/uploads/'+id,{quiet:keep})}catch(e){if(!keep)toast(e.message,'err');return}
@@ -3009,8 +3474,8 @@ function upDetDraw(keep){const d=UPD;if(!d)return;const i=esc(d.id);UPPICK=new S
   const items=d.items.filter(fl[UPDF][1]),groups={};items.forEach(f=>(groups[f.guest]=groups[f.guest]||[]).push(f));
   const T=d.task,er=T&&T.errors&&T.errors.length?`<details class="upErr"${T.state==='error'?' open':''}><summary class="err">${plural(T.errors.length,'Fehler','Fehler')} anzeigen</summary><ul>${T.errors.map(e=>`<li>${esc(e)}</li>`).join('')}</ul></details>`:'';
   const tk=T&&T.state==='running'?`<div class="ok box" style="margin-top:8px"><span class="spin"></span> ${T.mode==='move'?'Verschieben':'Kopieren'} läuft: ${T.done} von ${T.count} (${esc(T.where||'')})<div class="upProg" role="progressbar" aria-valuemin="0" aria-valuemax="${T.count}" aria-valuenow="${T.done}"><i style="width:${T.count?Math.max(3,Math.round(100*T.done/T.count)):3}%"></i></div>${er}</div>`
-    :T&&T.ended?`<div class="muted" style="margin-top:8px">Zuletzt übernommen ${esc(zipWhen(T.ended))}: ${T.ok} von ${T.count} nach ${esc(T.where||'')}${T.dup?`, ${T.dup} schon in Immich`:''}${T.skip?`, <span class="err">${T.skip} ausgelassen (Name schon im Ordner)</span>`:''}.${upLog(T)}${er}</div>`:'';
-  const bd=`<div class="lkSrcRow" style="margin-top:0"><span class="tag">${esc(upSt(d))}</span><span class="muted">${d.expired?'':'offen bis '+esc(zipDay(d.day))+' · '}${plural(d.guests,'Gast','Gäste')} · ${plural(d.files,'Datei','Dateien')} · ${zipB(d.bytes)}${d.pending?` · ${d.pending} laufen gerade`:''}</span></div>
+    :T&&T.ended?`<div class="muted" style="margin-top:8px"><span>Zuletzt übernommen ${esc(zipWhen(T.ended))}: ${T.ok} von ${T.count} nach ${esc(T.where||'')}</span>${T.dup?`<span>, ${T.dup} schon in Immich</span>`:''}${T.skip?`, <span class="err">${T.skip} ausgelassen (Name schon im Ordner)</span>`:''}.${upLog(T)}${er}</div>`:'';
+  const bd=`<div class="lkSrcRow" style="margin-top:0"><span class="tag">${esc(upSt(d))}</span><span class="muted">${d.expired?'':'<span>offen bis '+esc(zipDay(d.day))+'</span> · '}<span>${plural(d.guests,'Gast','Gäste')}</span> · <span>${plural(d.files,'Datei','Dateien')}</span> · ${zipB(d.bytes)}${d.pending?` · <span>${d.pending} laufen gerade</span>`:''}</span></div>
     ${d.expired?'':`<button type="button" class="stat" style="margin-top:8px" onclick="upShare('${i}')"><span><b>Teilen</b> <span class="muted">Link, Passwort, QR-Code, verlängern</span></span><span class="go" aria-hidden="true">›</span></button>`}${tk}
     <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:10px">${Object.entries(fl).filter(([k,[t,f]])=>k!=='skip'||d.items.some(f)).map(([k,[t,f]])=>`<button type="button" class="fchip${UPDF===k?' on':''}" onclick="UPDF='${k}';upDetDraw(1)">${t} <span style="opacity:.7">${d.items.filter(f).length}</span></button>`).join('')}</div>
     ${Object.entries(groups).map(([g,fs])=>`<div class="upGh"><span class="g"><b>${esc(g)}</b> <span class="muted">${esc(zipWhen(fs[0].at))}</span><span class="n">${fs.filter(f=>UPPICK.has(f.id)).length} von ${fs.length} ausgewählt</span></span><button type="button" onclick="upPickGrid(this)">${fs.every(f=>UPPICK.has(f.id))?'Auswahl aufheben':'Alle auswählen'}</button></div>
@@ -3091,8 +3556,9 @@ function upShare(id,keep){const u=UPL&&UPL.uploads.find(x=>x.id===id);if(!u)retu
       <dt>Passwort</dt><dd class="kvLink">${u.pw?`<code style="flex:1">${esc(u.pw)}</code>${zipPwBtn(u.pw)}`:'<span class="muted" style="flex:1">keins, wer den Link hat, kann hochladen</span>'}</dd></dl>
       ${u.off?'<p class="err">Der Link ist deaktiviert. Wer ihn öffnet, sieht «zurzeit nicht aktiv».</p>':''}
       <div class="btnRow" style="margin-top:8px">${navigator.share?`<button type="button" onclick="navigator.share({title:${esc(JSON.stringify(u.title))},url:'${url}'}).catch(()=>{})">Link teilen</button>`:''}<a class="btn" href="${esc('https://wa.me/?text='+encodeURIComponent(u.title+'\n'+u.url))}" target="_blank" rel="noopener">Per WhatsApp senden</a></div></div>
+    ${toSec('upload',u)}
     <div class="paneSection"><h4>QR-Code</h4><img class="qr" src="/api/uploads/${i}/qr" alt="QR-Code zum Link"><div class="btnRow" style="margin-top:6px"><a class="btn" href="/api/uploads/${i}/qr" download="upload-qr.svg">QR-Code herunterladen</a></div></div>
-    <div class="paneSection"><h4>Einstellungen</h4><p class="muted" style="margin-top:0">${u.video?'Fotos und Videos':'nur Fotos'} · ${esc(upTyTxt(u))} · max. ${u.maxMB} MB pro Datei · max. ${u.maxFiles} Dateien</p>
+    <div class="paneSection"><h4>Einstellungen</h4><p class="muted" style="margin-top:0">${u.video?'Fotos und Videos':'nur Fotos'} · ${esc(upTyTxt(u))} · <span>max. ${u.maxMB} MB pro Datei</span> · <span>max. ${u.maxFiles} Dateien</span></p>
       <div class="btnRow"><button type="button" onclick="upDo(upPw,'${i}')">${u.pw?'Passwort ändern':'Passwort setzen'}</button>${u.pw?`<button type="button" onclick="upDo(upPwOff,'${i}')">Passwort entfernen</button>`:''}<button type="button" onclick="upDo(upVid,'${i}',${!u.video})">${u.video?'Videos sperren':'Videos erlauben'}</button><button type="button" onclick="upTyEdit('${i}')">Dateitypen …</button></div></div>`;
   if(keep&&UB.level('ushare')>=0){UB.body('ushare').innerHTML=bd;return}
   UB.open('ushare','Teilen',bd,{level:1,kicker:u.title})}
@@ -3121,7 +3587,7 @@ async function upAfter(){await upLoad();if(UPSEL&&UB.level('udet')>=0)await upOp
 // Geteilte Links: Zeile «Upload-Bereich» öffnet die Kurzansicht mit Sprung in die Box
 async function upLinkOpen(l,lv,B){if(!UPL||!UPL.uploads.some(u=>u.id===l.upload))await upLoad();const u=UPL&&UPL.uploads.find(x=>x.id===l.upload);if(!u)return;
   B.open('link',u.title,`<div class="paneSection"><div class="lkSrcRow" style="margin-top:0"><span class="tag" title="Quelle">Upload-Bereich</span><span class="muted">${esc(upSt(u))} · ${plural(u.guests,'Gast','Gäste')} · ${upMedia(u)}</span></div>
-    <button type="button" class="stat" style="margin-top:8px" onclick="view('uploads',1);setTimeout(()=>upOpen('${esc(u.id)}'),300)"><span><b>In Upload-Bereiche öffnen</b> <span class="muted">Dateien ansehen, übernehmen, löschen</span></span><span class="go" aria-hidden="true">›</span></button></div>`,
+    <button type="button" class="stat" style="margin-top:8px" onclick="view('uploads');setTimeout(()=>upOpen('${esc(u.id)}'),300)"><span><b>In Upload-Bereiche öffnen</b> <span class="muted">Dateien ansehen, übernehmen, löschen</span></span><span class="go" aria-hidden="true">›</span></button></div>`,
     {level:lv,kicker:'Upload-Bereich',onClose:()=>{LKsel=null;lkRender()}});LKST=B;LKsel=l.id;lkRender()}
 // «+ ZIP-Download»: Panel «Neuer ZIP-Download aus einer Suche», dieselbe Suche wie im Album Creator
 function zipSqOpen(keep){if(ZB.level('suche')>=0){if(!keep)ZB.close(0);return}
@@ -3168,7 +3634,7 @@ const ini=t=>{const w=String(t||'?').replace(/[^\p{L}\p{N}]+/gu,' ').trim().spli
 const hue=t=>[...String(t)].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,0);
 // Initialen als Platzhalter; das Bild liegt darüber und verschwindet, wenn es nicht lädt
 const av=(p,s=64)=>`<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s*.36)}px;background:hsl(${hue(p.label)} 40% 52%)">${esc(ini(p.label))}${p.pic?`<img src="${esc(p.pic)}" loading="lazy" alt="" onerror="this.remove()">`:''}</span>`;
-function rcGo(code){RC.code=code;view('empfaenger');scrollTo(0,0)}
+function rcGo(code,noRet){RC.code=code;view('empfaenger',0,0,noRet);scrollTo(0,0)}
 function rcPick(code){if(RC.code===code&&RB.level('person')>=0){RB.close(RB.level('person'));return}rcOpen(code)}
 const PNAME=id=>(PEOPLE.find(x=>x.id===id)||{}).name||'?';
 const REL={partner:'Partner/in',kind:'Kind',eltern:'Elternteil',geschwister:'Geschwister',verwandt:'Verwandt',freund:'Freund/in'};
@@ -3273,7 +3739,7 @@ function rcPicSrc(p){const d=RC.det&&RC.det.code===p.code?RC.det:null;
   if(p.picPerson)return `Titelbild der Immich-Person «${esc(d&&d.immich&&d.immich.id===p.picPerson?d.immich.name:PNAME(p.picPerson))}»`;
   return p.asset?'Eigenes Foto':'Noch kein Bild'}
 const rcSaD=p=>p.sa&&p.person?DEFS.find(d=>d.id===p.sa):null;
-const rcRelTxt=p=>Object.entries(p.rel||{}).map(([c,k])=>{const o=rcBy(c);return o?`${o.label} (${REL[k]||k})`:''}).filter(Boolean).join(', ');
+const rcRelTxt=p=>Object.entries(p.rel||{}).map(([c,k])=>{const o=rcBy(c);return o?`${o.label} (${T(REL[k]||k)})`:''}).filter(Boolean).join(', ');
 function rcHtml(p){const n=p.albums.length,d=RC.det&&RC.det.code===p.code?RC.det:null,ip=d&&d.immich,sa=rcSaD(p),off=!!p.off;
   const inp=(f,t,v,ph,extra='')=>`<input type="${t}" id="rc_${f}" value="${esc(v||'')}" placeholder="${ph}" ${extra} onchange="act(()=>rcSet('${f}',this))" onkeydown="if(event.key==='Enter')this.blur()"><span class="mkSaved" id="sv_${f}" hidden></span>`;
   const saA=sa&&SH.albums.find(a=>a.id===sa.albumId);
@@ -3340,9 +3806,9 @@ function rcNameHtml(p,inp){const noGrp=!p.group&&(!!p.person||(p.groups||[]).len
         <div class="muted" style="font-size:13px;margin-top:4px">${p.group?'Steht auf der Übersicht und in der Liste.':'Steht auf der Übersicht und in der Liste. Folgt Vor- und Nachname, bis du ihn änderst.'}</div>${p.person?rcSyRow(p,'name'):''}</dd>
       ${p.group?`<dt>Anrede</dt><dd>${inp('greet','text',p.greet,GREET)}</dd>`:''}
       <dt>Mail</dt><dd>${rcMailTxt(p)}</dd>
-      ${p.group?'':`<dt>Gruppen</dt><dd>${grs.length?grs.map(g=>`<a href="#" onclick="rcOpen('${esc(g.code)}');return false" translate="no">${esc(g.label)}</a>`).join(', '):'<span class="muted">–</span>'}</dd>`}</dl></div>
+      ${p.group?'':`<dt>Gruppen</dt><dd>${grs.length?grs.map(g=>`<a href="#" onclick="retHere();rcOpen('${esc(g.code)}');return false" translate="no">${esc(g.label)}</a>`).join(', '):'<span class="muted">–</span>'}</dd>`}</dl></div>
   ${p.group?`<div class="paneSection"><div class="row"><h4 style="margin:0;flex:1">Mitglieder</h4><button type="button" onclick="rcMemOpen()">+ Mitglied</button></div>
-    ${mem.length?`<table class="ltab" style="width:100%;margin-top:6px"><tbody>${mem.map(m=>`<tr><td><div class="rcN">${av(m,28)}<span><a href="#" onclick="rcOpen('${esc(m.code)}');return false" translate="no"><b>${esc(m.label)}</b></a><br>${m.email?`<span class="muted">${esc(m.email)}</span>`:'<span class="mkSt off">ohne E-Mail</span>'}</span></div></td>
+    ${mem.length?`<table class="ltab" style="width:100%;margin-top:6px"><tbody>${mem.map(m=>`<tr><td><div class="rcN">${av(m,28)}<span><a href="#" onclick="retHere();rcOpen('${esc(m.code)}');return false" translate="no"><b>${esc(m.label)}</b></a><br>${m.email?`<span class="muted">${esc(m.email)}</span>`:'<span class="mkSt off">ohne E-Mail</span>'}</span></div></td>
       <td class="num"><button type="button" class="mkRelDel" title="Aus der Gruppe entfernen" aria-label="Aus der Gruppe entfernen" onclick="act(()=>rcMemSet(rcP().members.filter(c=>c!=='${esc(m.code)}')))">${ICO_BIN}</button></td></tr>`).join('')}</tbody></table>`
       :'<p class="muted" style="margin:6px 0 0">Noch keine Mitglieder.</p>'}
     <p class="muted" style="margin:6px 0 0;font-size:13px">Eine Mail an die Gruppe geht an jedes Mitglied einzeln, mit «Hallo {Vorname}». Mitglieder ohne E-Mail werden übersprungen.</p></div>`:''}`}
@@ -3399,7 +3865,8 @@ function rcOpen(code){const p=rcBy(code);if(!p)return;if(RC.det&&RC.det.code!==c
 function rcRedraw(){const p=rcP(),b=RB.body('person');if(!p||!b)return;const el=document.activeElement;
   if(!(el&&/^(INPUT|SELECT)$/.test(el.tagName)&&b.contains(el)))b.innerHTML=rcHtml(p)}
 function rcSync(){const p=rcP(),lv=RB.level('person');
-  if(RB.level('pshare')>=0)rcShRender();
+  if((RC.p6B||RB).level('pshare')>=0)rcShRender();
+  if(VIEW==='kontakte'){ctList();ctLks();return}
   if(!p){if(lv>=0)RB.close(lv);return}
   if(lv<0){if(VIEW==='empfaenger'&&!RB.count)rcOpen(p.code);return}
   rcRedraw();rcLkSoon();const bl=RB.body('person').closest('.blade');
@@ -3407,11 +3874,11 @@ function rcSync(){const p=rcP(),lv=RB.level('person');
   if(RB.level('palb')>=0)rcAlbRender()}
 // P3 Immich-Person verknüpfen: Klick wählt, «Verknüpfen» übernimmt
 const PLK={sel:''};
-async function plOpen(){const p=rcP();if(!p)return;if(!PEOPLE.length)PEOPLE=await j('/api/people');
+async function plOpen(){const p=rcP();if(!p)return;PLK.ex=null;if(!PEOPLE.length)PEOPLE=await j('/api/people');
   PLK.sel=p.person||(p.suggest&&p.suggest.id)||'';$('plQ').value='';
   formPanel(RB,'plink','Immich-Person verknüpfen: '+p.label,'plForm',{level:RB.level('person')+1,ok:['Verknüpfen','act(plDo)','plOk']});plRender();$('plQ').focus({preventScroll:true})}
 function plRender(){const w=norm($('plQ').value).split(/\s+/).filter(Boolean);
-  const list=PEOPLE.filter(x=>x.id===PLK.sel||w.every(t=>norm(x.name).includes(t))).sort((a,b)=>(b.id===PLK.sel)-(a.id===PLK.sel));
+  const list=PEOPLE.filter(x=>!(PLK.ex&&PLK.ex.has(x.id))).filter(x=>x.id===PLK.sel||w.every(t=>norm(x.name).includes(t))).sort((a,b)=>(b.id===PLK.sel)-(a.id===PLK.sel));
   $('plPeople').innerHTML=list.slice(0,150).map(x=>`<div class="p${x.id===PLK.sel?' on':''}" onclick="PLK.sel='${esc(x.id)}';plRender()"><img src="${thumb(x.id)}" loading="lazy" alt="">${esc(x.name)}</div>`).join('')
     ||'<div class="muted">Keine Immich-Person gefunden.</div>';
   const b=$('plOk');if(b)b.disabled=!PLK.sel}
@@ -3421,7 +3888,7 @@ async function rcLink(pid){RC.det=await j('/api/person/link',{method:'POST',body
   const p=rcP();if(pid&&p&&p.person&&!rcSaD(p))rcSaOpen()} // neu verknüpft und noch kein Smart-Album: gleich P16 anbieten
 // P4 Profilbild: «Titelbild aus Immich übernehmen» wirkt sofort; sonst ein Foto anklicken und «Fertig»
 const PC={sel:[],ids:[],next:null,pick:''};
-async function pcOpen(){const p=rcP();if(!p)return;if(!PEOPLE.length)PEOPLE=await j('/api/people');
+async function pcOpen(){const p=rcP();if(!p)return;PC.ct=null;if(!PEOPLE.length)PEOPLE=await j('/api/people');
   $('pcQ').value='';PC.ids=[];PC.next=null;PC.pick='';PC.sel=p.person?[p.person]:p.picPerson?[p.picPerson]:[];
   $('pcTop').innerHTML=p.person?`<button type="button" onclick="act(pcPull)">Titelbild aus Immich übernehmen</button>`:'';
   const h='Personen anklicken, die auf dem Foto sein sollen (z. B. beide eines Paars), dann ein Foto wählen und «Fertig».';
@@ -3442,7 +3909,7 @@ async function pcLoad(more){const seq=PC.seq=(PC.seq||0)+1;
   const r=await j('/api/preview',{method:'POST',quiet:true,body:JSON.stringify({people:PC.sel,logic:'AND',exclude:[],cursor:more?PC.next:null})});if(seq!==PC.seq)return;
   PC.ids=more?PC.ids.concat(r.ids):r.ids;PC.next=r.next;pcRender()}
 async function pcPull(){RC.det=await j('/api/person/sync',{method:'POST',body:JSON.stringify({code:RC.code,what:'pic',dir:'pull'})});formClose(RB,'pic');await loadShare()}
-async function pcDone(){if(!PC.pick)return;await rcPic({asset:PC.pick})}
+async function pcDone(){if(!PC.pick)return;if(PC.ct)return ctPicDo({asset:PC.pick});await rcPic({asset:PC.pick})}
 async function rcPic(b,code){const c=code||RC.code;const r=await j('/api/recipients/pic',{method:'POST',body:JSON.stringify({code:c,...b})});
   const p=rcBy(c);if(p){p.pic=r.pic;p.picPerson=b.person||'';p.asset=b.asset||'';if(b.person&&!p.person)p.person=b.person;if(r.pic)p.suggest=null}
   if(!code){formClose(RB,'pic');renderRc();await rcDetLoad();loadShare()}}
@@ -3456,10 +3923,10 @@ function rcPhotos(){const p=rcP();if(!p||!p.person)return;const ip=RC.det&&RC.de
   photoPanel(RB,'pph',`Fotos der Immich-Person «${ip?ip.name:PNAME(p.person)}»`,RB.level('person')+1,
     c=>j('/api/preview',{method:'POST',quiet:true,body:JSON.stringify({people:[p.person],logic:'AND',exclude:[],cursor:c})}).then(r=>({ids:r.ids,next:r.next,count:ip&&ip.count!=null?ip.count:null})),p.person)}
 function rcAlbPhotos(aid,lv){const a=SH.albums.find(x=>x.id===aid);if(!a)return;
-  const codes=RB.level('pshare')>=0?RC.p6:[RC.code],ps=codes.map(rcBy).filter(Boolean);
+  const sh=RC.p6B&&RC.p6B.level('pshare')>=0,B=sh?RC.p6B:RB,codes=sh?RC.p6:[RC.code],ps=codes.map(rcBy).filter(Boolean);
   const all=ps.length&&ps.every(p=>p.albums.some(x=>x.aid===aid)),off=ps.some(p=>p.off);
-  photoPanel(RB,'afot',fotosT(a.name),lv??RB.level('person')+1,c=>j('/api/album-photos?id='+encodeURIComponent(aid)+(c?'&cursor='+encodeURIComponent(c):''),{quiet:true}),aid,
-    all||off||!ps.length?null:`<button type="button" class="pri" onclick="nlFix(${esc(JSON.stringify(ps.map(p=>p.code)))},['${esc(aid)}'],RB.level('afot')+1)">+ Teilen</button>`)}
+  photoPanel(B,'afot',fotosT(a.name),lv??RB.level('person')+1,c=>j('/api/album-photos?id='+encodeURIComponent(aid)+(c?'&cursor='+encodeURIComponent(c):''),{quiet:true}),aid,
+    all||off||!ps.length?null:`<button type="button" class="pri" onclick="nlFix(${esc(JSON.stringify(ps.map(p=>p.code)))},['${esc(aid)}'],${B===CTB?'CTB':'RB'}.level('afot')+1,${B===CTB?'CTB':'RB'})">+ Teilen</button>`)}
 // P16 Smart-Album verknüpfen: nur Typ Person mit der verknüpften Immich-Person
 const rcSaList=p=>DEFS.filter(d=>dType(d)==='person'&&(d.people||[]).includes(p.person)).sort((a,b)=>a.name.localeCompare(b.name,'de'));
 function rcSaOpen(){const p=rcP();if(!p||!p.person)return;RC.saSel='';
@@ -3511,9 +3978,9 @@ function rcSaNew(){const p=rcP();if(!p||!p.person)return;openEdit();$('fName').v
   const h=AB.body('edit');h&&h.closest('.blade').querySelector('.bladeHd h3').replaceChildren('Neues Smart-Album für '+p.label)}
 function rcSaEdit(){const p=rcP(),d=rcSaD(p||{});if(!d)return;openEdit(d.id);SHAFTER={code:p.code,label:p.label,edit:true};state.fix='person';setType('person');
   const h=AB.body('edit');h&&h.closest('.blade').querySelector('.bladeHd h3').replaceChildren('Smart-Album bearbeiten: '+d.name)}
-async function shAfterSave(id){const x=SHAFTER;SHAFTER=null;if(!x)return;
+async function shAfterSave(id,bk){const x=SHAFTER;SHAFTER=null;if(!x)return;if(x.ct||x.ctg)return ctSaDone(x,id,bk);
   if(!x.edit){await j('/api/person/sa',{method:'POST',body:JSON.stringify({code:x.code,def:id})});toast(`✓ Smart-Album mit ${esc(x.label)} verknüpft`,'ok',3000)}
-  rcGo(x.code);if(!x.edit){await loadShare();if(RC.code===x.code)rcSaShare()}}
+  rcGo(x.code,1);RB.back=bk&&bk.prev||null;if(!x.edit){await loadShare();if(RC.code===x.code)rcSaShare()}}
 // P5 Geteilte Alben der Person, alle Spalten sortierbar
 const RA={k:'title',d:1};
 function rcAlbOpen(){const p=rcP();if(!p)return;
@@ -3527,16 +3994,16 @@ function rcAlbRender(){const p=rcP(),tb=$('rcAList');if(!p||!tb)return;
   thMark('.rat',RA.k,RA.d);
   const w=norm($('rcAQ').value).split(/\s+/).filter(Boolean),v=a=>RA.k==='title'?norm(a.title):RA.k==='dl'?+!!a.dl:+a.count||0;
   const list=p.albums.filter(a=>w.every(x=>norm(a.title).includes(x))).sort((a,b)=>(v(a)<v(b)?-1:v(a)>v(b)?1:0)*RA.d);
-  $('rcAN').textContent=w.length?`${list.length} von ${p.albums.length}`:`${p.albums.length} Alben`;
+  $('rcAN').textContent=w.length?`${list.length} von ${p.albums.length}`:plural(p.albums.length,'Album','Alben');
   tb.innerHTML=list.map(a=>`<tr><td><a href="${esc(a.url)}" target="_blank" rel="noopener" translate="no">${esc(a.title)}</a></td>
     <td class="num">${a.count!=null?a.count.toLocaleString(LOC):'<span class="muted">–</span>'}</td>
     <td>${a.lid&&!p.off?`<label class="cb" title="Download auf der Album-Seite erlauben"><input type="checkbox" ${a.dl?'checked':''} onchange="act(()=>setDl(['${esc(a.lid)}'],${a.dl?'false':'true'}))">erlaubt</label>`:'<span class="muted">–</span>'}</td>
     <td class="acts">${copyBtn(a.url)}${a.id?`<button type="button" class="danger" onclick="act(()=>unshare('${esc(a.id)}'))">Entfernen</button>`:''}${a.lid?`<button class="paneBtn" type="button" title="Link bearbeiten" aria-label="Link für ${esc(a.title)} bearbeiten" onclick="rcAlbLk('${esc(a.lid)}')">&gt;</button>`:''}</td></tr>`).join('')
     ||`<tr><td colspan="4" class="muted">${p.albums.length?'Kein Album gefunden.':'Noch keine Alben. Mit «+ Album» eines teilen.'}</td></tr>`}
 // P6 Album wählen: Häkchen + Leiste für mehrere Alben, «+ Teilen» pro Zeile, «>» zeigt die Fotos. Auch für mehrere Personen aus P1.
-function rcShOpen(codes,lv){const ps=(codes||[RC.code]).map(rcBy).filter(Boolean);if(!ps.length)return;RC.p6=ps.map(p=>p.code);RC.p6pick=new Set();
+function rcShOpen(codes,lv,B=RB){const ps=(codes||[RC.code]).map(rcBy).filter(Boolean);if(!ps.length)return;RC.p6=ps.map(p=>p.code);RC.p6pick=new Set();RC.p6B=B;
   const one=ps.length===1;
-  RB.open('pshare','Album wählen: '+ps.map(p=>p.label).join(', '),`<p class="muted" style="margin-top:0">${one?`Ein Album teilen: Es bekommt einen eigenen Link und erscheint auf der Übersicht von <b translate="no">${esc(ps[0].label)}</b>.`:'Jede gewählte Person bekommt pro Album einen eigenen Link und sieht es auf ihrer Übersicht.'}</p>
+  B.open('pshare','Album wählen: '+ps.map(p=>p.label).join(', '),`<p class="muted" style="margin-top:0">${one?`Ein Album teilen: Es bekommt einen eigenen Link und erscheint auf der Übersicht von <b translate="no">${esc(ps[0].label)}</b>.`:'Jede gewählte Person bekommt pro Album einen eigenen Link und sieht es auf ihrer Übersicht.'}</p>
     <div class="row"><input id="rcSQ" type="search" autocomplete="off" placeholder="Album suchen…" oninput="rcShRender()" style="flex:1;width:auto"><span id="rcSN" class="muted"></span></div>
     <div id="rcSBar"></div><div style="overflow-x:auto;margin-top:4px"><table class="ltab"><tbody id="rcSList"></tbody></table></div>`,
     {level:lv??(RB.level('palb')>=0?RB.level('palb')+1:RB.level('person')+1),done:'Fertig'});
@@ -3550,15 +4017,15 @@ function rcShRender(){const tb=$('rcSList');if(!tb)return;const ps=RC.p6.map(rcB
   const row=a=>{const h=has(a.id);return `<tr><td class="ck"><input type="checkbox" aria-label="${esc(a.name)} auswählen"${h?' disabled checked':RC.p6pick.has(a.id)?' checked':''} onchange="RC.p6pick[this.checked?'add':'delete']('${esc(a.id)}');rcShRender()"></td>
     <td><b translate="no">${esc(a.name)}</b>${smart.has(a.id)?' <span class="tag">Smart</span>':''}${a.own===false?' <span class="muted" title="Von jemand anderem mit dir geteilt">· geteilt mit dir</span>':''}</td>
     <td class="num">${(+a.count||0).toLocaleString(LOC)}</td>
-    <td class="acts">${h?'<span class="muted">✓ geteilt</span>':`<button type="button" onclick="nlFix(${codes},['${esc(a.id)}'],RB.level('pshare')+1)">+ Teilen</button>`}</td>
-    <td class="num"><button class="paneBtn" type="button" title="Fotos zeigen" aria-label="Fotos von ${esc(a.name)} zeigen" onclick="rcAlbPhotos('${esc(a.id)}',RB.level('pshare')+1)">&gt;</button></td></tr>`};
+    <td class="acts">${h?'<span class="muted">✓ geteilt</span>':`<button type="button" onclick="nlFix(${codes},['${esc(a.id)}'],RC.p6B.level('pshare')+1,RC.p6B)">+ Teilen</button>`}</td>
+    <td class="num"><button class="paneBtn" type="button" title="Fotos zeigen" aria-label="Fotos von ${esc(a.name)} zeigen" onclick="rcAlbPhotos('${esc(a.id)}',RC.p6B.level('pshare')+1)">&gt;</button></td></tr>`};
   const grp=t=>`<tr class="grp"><td colspan="5">${t}</td></tr>`;
   $('rcSN').textContent=all.length>MAX?`${MAX} von ${all.length+mine.length} Alben, Suche grenzt ein`:`${all.length+mine.length} Alben`;
   tb.innerHTML=(mine.length?grp('Smart-Album dieser Person')+mine.map(row).join('')+grp('Alle Alben'):'')+all.slice(0,MAX).map(row).join('')
     ||'<tr><td colspan="5" class="muted">Kein Album gefunden.</td></tr>';
   const n=RC.p6pick.size;
   $('rcSBar').innerHTML=n?`<div class="saBar" role="toolbar" aria-label="Aktionen für die Auswahl"><b>${n===1?'1 ausgewählt':n+' ausgewählt'}</b><select aria-label="Aktion"><option>${TK('Teilen (Knopf)','Teilen')}</option></select>
-    <button class="pri" type="button" onclick="nlFix(${codes},[...RC.p6pick],RB.level('pshare')+1)">Ausführen</button><button class="saX" type="button" title="Auswahl aufheben" aria-label="Auswahl aufheben" onclick="RC.p6pick.clear();rcShRender()">✕</button></div>`:''}
+    <button class="pri" type="button" onclick="nlFix(${codes},[...RC.p6pick],RC.p6B.level('pshare')+1,RC.p6B)">Ausführen</button><button class="saX" type="button" title="Auswahl aufheben" aria-label="Auswahl aufheben" onclick="RC.p6pick.clear();rcShRender()">✕</button></div>`:''}
 // P10 deaktivieren / P14 löschen: Bestätigung als Panel, für eine oder mehrere Personen
 function rcConf(kind,codes,lv){const ps=codes.map(rcBy).filter(Boolean);if(!ps.length)return;RC.conf=ps.map(p=>p.code);
   const one=ps.length===1,n=ps.reduce((s,p)=>s+p.albums.length,0),nm=ps.map(p=>p.label).join(', '),del=kind==='del';
@@ -3643,20 +4110,48 @@ async function unshare(id){const title=SH.people.flatMap(p=>p.albums).find(a=>a.
 // Wie im Mosaik: jedes Detail ist ein eigenes Panel rechts neben dem Bereich, das neueste ganz rechts; ×, Fertig oder Esc schliesst.
 // Passen nicht alle nebeneinander, verschwinden links welche (zuerst die Boxen); der Pfad oben holt sie zurück.
 const BLADESETS=[];
+// Rückweg (Roger 23.12.2026): führt etwas in das Blade einer anderen Ansicht (z. B. Kontakt > «Neues Smart-Album»), merkt sich
+// die Ansicht des Ziels ihre Herkunft. ✕, Abbrechen, Fertig, Esc und das Speichern führen dorthin zurück, samt offenem Blade.
+// Nur Blades, die der Sprung selbst öffnet (RETP gilt bis zum nächsten Klick); ein Klick in Liste oder Startspalte löst die Herkunft.
+let RETP=null;
+// je Ansicht: was vor dem Wechsel zu setzen (pre) oder danach zu öffnen (go) ist
+const RETO={
+  kontakte:()=>{const c=CT_SEL,g=CTG_SEL;return c?{go:()=>ctOpen(c)}:g?{go:()=>ctgOpen(g)}:0},
+  anfragen:()=>{const r=CTR_SEL;return r&&{go:()=>ctReqOpen(r)}},
+  alben:()=>{const d=ABsel;return d&&{go:()=>abOpen(d)}},
+  empfaenger:()=>{const c=RC.code;return c&&{pre:()=>{RC.pend=c}}},
+  teilen:()=>{const a=SA.sel;return a&&{pre:()=>{SA.pend=a;SA.sel=null}}},
+  links:()=>{const l=LB.level('link')>=0&&LKsel;return l&&{pre:()=>{HMOPEN=l}}},
+  zips:()=>{const z=ZIPSEL;return z&&{go:async()=>{await zipLoad();zipOpen(z)}}},
+  uploads:()=>{const u=UPSEL;return u&&{go:async()=>{await upLoad();await upOpen(u)}}},
+  folders:()=>{const p=FD.sel;return p&&{go:()=>fdOpen(p)}},
+  tags:()=>{const t=TB.level('tag')>=0&&TG.sel;return t&&{go:async()=>{await tgLoad();tgPick(t)}}},
+  pgroups:()=>{const g=PG.cur&&PG.cur.id;return g&&{go:()=>pgOpen(g)}}};
+function retSnap(){const set=BLADESETS.find(s=>s.visible());return{v:VIEW,y:scrollY,...(set&&set.count&&RETO[VIEW]&&RETO[VIEW]()||{}),prev:set&&set.back||null}}
+// Sprung innerhalb derselben Ansicht, z. B. Kontakt > seine Gruppe
+function retHere(){RETP=retSnap()}
+document.addEventListener('click',e=>{RETP=null;if(e.target instanceof Element&&e.target.closest('#viewPanel,#left,#admPanel'))BLADESETS.forEach(s=>s.back=null)},true);
 function Blades(viewKey){
   const S=[],shell=$('shell');
   const self={
     // level: ab dieser Stufe wird ersetzt (0 = alle Panels zu, dann dieses); gibt den Inhaltsbereich zurück
     open(key,title,html,o={}){self.close(o.level??S.length);
-      const el=document.createElement('section');el.className='blade panel';el.dataset.key=key;
-      el.innerHTML=`<div class="bladeHd">${o.kicker?`<div class="bladeT"><small>${esc(o.kicker)}</small><h3 title="${esc(title)}">${esc(title)}</h3></div>`:`<h3 title="${esc(title)}">${esc(title)}</h3>`}${o.hd?`<span class="bladeHdActs">${o.hd}</span>`:''}<button class="bladeX" type="button" title="Schliessen (Esc)" aria-label="Schliessen">×</button></div><div class="bladeBd">${html}</div>`
+      const el=document.createElement('section');el.className='blade panel';el.dataset.key=key;el.dataset.v=viewKey;
+      el.innerHTML=`<div class="bladeHd">${o.kicker?`<div class="bladeT"><small>${esc(o.kicker)}</small><h3 title="${esc(title)}">${esc(title)}</h3></div>`:`<h3 title="${esc(title)}">${esc(title)}</h3>`}${o.hd?`<span class="bladeHdActs">${o.hd}</span>`:''}<button class="bladeX" type="button" title="Schliessen" aria-label="Schliessen">×</button></div><div class="bladeBd">${html}</div>`
         +(o.done===false?'':`<div class="btnRow doneRow">${o.acts!=null?`<span class="btnRow bladeActs">${o.acts}</span>`:''}<button class="paneDone" type="button">${esc(o.done||'Fertig')}</button></div>`);
       const b={key,title,el,onClose:o.onClose,w:o.w};S.push(b);
-      el.querySelector('.bladeX').onclick=()=>self.close(S.indexOf(b));
-      const d=el.querySelector('.paneDone');if(d)d.onclick=()=>self.close(S.indexOf(b));
+      el.querySelector('.bladeX').onclick=()=>self.leave(S.indexOf(b));
+      const d=el.querySelector('.paneDone');if(d)d.onclick=()=>self.leave(S.indexOf(b));
       if(d&&o.okRight){const ok=el.querySelector('.bladeActs>button:last-child');if(ok){d.classList.remove('paneDone');d.after(ok)}}
+      if(RETP&&self.visible()){if(self.back!==RETP&&S.length===1)self.back=RETP;if(self.back===RETP)RETP.lv=S.length-1}
       shell.appendChild(el);self.fit();if(innerWidth>860)el.scrollIntoView({block:'nearest'});return el.querySelector('.bladeBd')},
     close(lv=S.length-1){if(lv<0||lv>=S.length)return;S.splice(lv).reverse().forEach(b=>{b.el.remove();b.onClose&&b.onClose()});self.fit()},
+    back:null,
+    // vom Benutzer geschlossen: wie close(), danach zurück zur Herkunft, wenn das Blade zum Sprung gehört
+    leave(lv=S.length-1){if(lv<0||lv>=S.length)return;self.close(lv);if(self.back&&lv<=self.back.lv)act(()=>self.goBack())},
+    async goBack(pop){const b=self.back;self.back=null;if(!b)return;if(b.pre)b.pre();
+      if(b.v!==VIEW)view(b.v,0,pop,1);else self.close(0);
+      if(b.go)await b.go();if(VIEW!==b.v)return;scrollTo(0,b.y);const o=BLADESETS.find(s=>s.visible());if(o)o.back=b.prev},
     body(key){const b=S.find(x=>x.key===key);return b?b.el.querySelector('.bladeBd'):null},
     title(key,t){const b=S.find(x=>x.key===key);if(!b)return;b.title=t;const h=b.el.querySelector('.bladeHd h3');if(h){h.textContent=t;h.title=t};crumbsTop()},
     level(key){return S.findIndex(x=>x.key===key)},
@@ -3702,7 +4197,7 @@ function stepGo(bl,fn,back){const slide=innerWidth<=860&&!matchMedia('(prefers-r
   if(back&&slide){bl.classList.add('stOut');setTimeout(()=>act(fn),200);return}
   act(async()=>{await fn();if(back||!slide)return;const top=[...document.querySelectorAll('.blade.panel')].pop();
     if(top&&top!==bl){top.classList.add('stIn');setTimeout(()=>top.classList.remove('stIn'),300)}})}
-function closeBlades(){BLADESETS.forEach(s=>s.close(0));$('left').classList.remove('offLeft');$('stage').classList.remove('offLeft');$('admPanel').classList.remove('offLeft');$('shell').style.gridTemplateColumns=''}
+function closeBlades(){BLADESETS.forEach(s=>{s.back=null;s.close(0)});$('left').classList.remove('offLeft');$('stage').classList.remove('offLeft');$('admPanel').classList.remove('offLeft');$('shell').style.gridTemplateColumns=''}
 // Ganze Box öffnet ihr Panel (P1, 1.0.128): Klick irgendwo in der Box wirkt wie [>], nochmals Klick schliesst; Bedienelemente behalten ihren Klick
 function boxLead(box){return box.querySelector(':scope > .boxHead > .paneBtn, :scope > .clBoxHead > .paneBtn')}
 document.addEventListener('click',e=>{
@@ -3713,7 +4208,7 @@ document.addEventListener('click',e=>{
   lead.click()});
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(ASK){ASK(null);e.preventDefault();return}
   if(document.querySelector('dialog[open]'))return;
-  const s=BLADESETS.find(b=>b.count&&b.visible());if(s){s.close();e.preventDefault()}});
+  const s=BLADESETS.find(b=>b.count&&b.visible());if(s){s.leave();e.preventDefault()}});
 // ------------------------------------------------------------- Ordnerstruktur (1.0.147, Konzept §8, Entscheid 108)
 // Baum der Ordner aus den externen Bibliotheken (480 px), Klick öffnet das Ordner-Panel (620 px) mit Pfadleiste, Kacheln
 // und den Fotos der Ebene. Derselbe Baum dient im Editor als «Ordner wählen». Anzahl rechnet der Server im Hintergrund.
@@ -4218,7 +4713,7 @@ if(FEAT.folders)fdLoad().catch(()=>{});  // Zahlen für die Box «Ordnerstruktur
 const PG={groups:[],nm:{},cur:null,q:'',order:[],counts:null,busy:Promise.resolve(),t:null,pend:null};
 const PGB=Blades('pgroups');
 const PG_OR='Es zählt jedes Foto, das mindestens eine dieser Personen zeigt.',PG_AND='Es zählt nur ein Foto, das alle diese Personen zusammen zeigt.';
-const pgNm=id=>PG.nm[id]||(PEOPLE.find(p=>p.id===id)||{}).name||'';
+const pgNm=id=>id.startsWith('ct:')?ctName(ctBy(id.slice(3))||{}):PG.nm[id]||(PEOPLE.find(p=>p.id===id)||{}).name||'';
 function pgPeople(n,o=[]){if(isG(n))n.items.forEach(x=>pgPeople(x,o));else if(!o.includes(n.person))o.push(n.person);return o}
 const pgPrune=n=>({op:n.op,items:n.items.map(x=>isG(x)?pgPrune(x):x).filter(x=>!isG(x)||x.items.length)});
 const pgFaces=ids=>`<span class="pgF">${ids.slice(0,4).map(id=>`<img src="${thumb(id)}" alt="" loading="lazy">`).join('')}</span>`;
@@ -4234,12 +4729,13 @@ const pgDeadBr=(n,gone)=>n.items.filter(isG).reduce((k,x)=>k+(pgDead(x,gone)?1:p
 function pgWarn(rule,goneIds){const gone=new Set(goneIds||[]);if(!gone.size)return '';
   if(pgDead(rule,gone))return `⚠ ${plural(gone.size,'Person','Personen')} gibt es in Immich nicht mehr. So trifft die Gruppe kein Foto.`;
   const k=pgDeadBr(rule,gone);return k===1?'⚠ 1 Klammer trifft kein Foto mehr, weil eine Person in Immich fehlt.':k?`⚠ ${k} Klammern treffen kein Foto mehr, weil Personen in Immich fehlen.`:''}
-function pgSum(){const n=PG.groups.length;$('sumPg').textContent=n?plural(n,'Personen-Gruppe','Personen-Gruppen'):'Noch keine'}
+const pgOwn=()=>PG.groups.filter(g=>!g.contacts);
+function pgSum(){const n=pgOwn().length;$('sumPg').textContent=n?plural(n,'Personen-Gruppe','Personen-Gruppen'):'Noch keine'}
 async function pgLoad(){const r=await j('/api/person-groups',{quiet:true});PG.groups=PGL=r.groups;PGT=Date.now();PGOK=true;
   r.groups.forEach(g=>g.person_ids.forEach((id,i)=>{if(g.names[i])PG.nm[id]=g.names[i]}));pgSum();pgDraw();
   const c=PG.cur,g=c&&c.id&&r.groups.find(x=>x.id===c.id);if(g&&String(c.gone)!==String(g.gone||[])){c.gone=g.gone||[];pgB1();pgB2()}}
 function pgDraw(){const el=$('pgList');if(!el)return;
-  el.innerHTML=PG.groups.length?`<table class="ltab"><tbody>${PG.groups.map(g=>`<tr class="r${PG.cur&&PG.cur.id===g.id?' sel':''}" onclick="pgOpen('${g.id}')">
+  el.innerHTML=pgOwn().length?`<table class="ltab"><tbody>${pgOwn().map(g=>`<tr class="r${PG.cur&&PG.cur.id===g.id?' sel':''}" onclick="pgOpen('${g.id}')">
     <td style="width:1%">${pgFaces(g.person_ids)}</td><td><b translate="no">${esc(g.label)}</b><br><span class="muted">${plural(g.person_ids.length,'Person','Personen')}</span>
     ${g.person_ids.length?`<div class="muted pgShort">${pgText(g.rule)}</div>`:''}${g.warn?`<div class="err">${pgWarn(g.rule,g.gone)}</div>`:''}</td></tr>`).join('')}</tbody></table>`
     :'<p class="muted">Noch keine Personen-Gruppen. Mit «+ Personen-Gruppe» beginnen.</p>'}
@@ -4259,7 +4755,7 @@ function pgRemove(id){const c=PG.cur;if(!c)return;const rm=n=>({op:n.op,items:n.
   c.rule=pgPrune(rm(c.rule));feDone('pg')}
 function pgNameIn(){const c=PG.cur;if(!c)return;c.label=$('pgName').value;PGB.title('pg',c.label.trim()||'Neue Personen-Gruppe');pgSave()}
 // Speichern: kurz warten, dann der Reihe nach (sonst entstünde eine neue Gruppe zweimal)
-function pgSave(){clearTimeout(PG.t);PG.pend=PG.cur;PG.t=setTimeout(pgFlush,400)}
+function pgSave(){if(PG.cur&&PG.cur.ct){ctgRuleSave(PG.cur);return}clearTimeout(PG.t);PG.pend=PG.cur;PG.t=setTimeout(pgFlush,400)}
 function pgFlush(){clearTimeout(PG.t);const c=PG.pend;PG.pend=null;if(c)PG.busy=PG.busy.then(()=>act(()=>pgSaveNow(c)))}
 async function pgSaveNow(c){const label=c.label.trim(),rule=brTidy(c.rule);
   if(!c.id){if(!label)return;const r=await j('/api/person-groups',{method:'POST',body:JSON.stringify({label,rule})});c.id=r.id;if(PG.cur===c&&$('pgDelB'))$('pgDelB').hidden=false}
@@ -4278,20 +4774,21 @@ async function pgPick(){if(!PG.cur)return;if(PGB.level('pgpick')>=0){PGB.close(P
     {level:PGB.level('pg')+1,w:460,acts:'<button type="button" class="danger" onclick="pgClear()">Auswahl leeren</button>',onClose:pgTidy});
   pgB2();if(!PG.counts)j('/api/people/counts',{quiet:true}).then(c=>{PG.counts=c;pgOrder();pgB2()}).catch(()=>{PG.counts={};pgB2()})}
 function pgPickOpen(level,title,onClose){PG.q='';
-  PGB.open('fepick',title,`<p class="muted" id="pgN" style="margin:0 0 8px"></p>
+  feBl('pg')[0].open('fepick',title,`<p class="muted" id="pgN" style="margin:0 0 8px"></p>
     <input id="pgQ" type="search" autocomplete="off" placeholder="Nach Namen suchen" oninput="PG.q=this.value;pgOrder();pgB2()" hidden>
     <div style="overflow-x:auto;margin-top:8px"><table class="ltab pgT"><thead><tr><th class="ck"></th><th>Name</th><th class="num">Fotos ▼</th></tr></thead><tbody id="pgRows"></tbody></table></div>`,{level,w:400,onClose})}
 const pgSelIds=()=>{const P=fePk('pg');return new Set(P?P.g.items.filter(x=>!isG(x)).map(x=>x.person):[])};
+const pgCnt=(c,id)=>c[id.startsWith('ct:')?ctX(id.slice(3)).face:id]||0;
 function pgOrder(){if(!PG.cur)return;const sel=pgSelIds(),cnt=PG.counts||{},q=norm(PG.q);
-  const gone=pgGone(PG.cur),all=[...PEOPLE.map(p=>p.id),...pgPeople(PG.cur.rule).filter(id=>!PEOPLE.some(p=>p.id===id)&&!gone.includes(id))];
-  PG.order=all.filter(id=>!q||norm(pgNm(id)).includes(q)).sort((a,b)=>(sel.has(b)-sel.has(a))||((cnt[b]||0)-(cnt[a]||0))||pgNm(a).localeCompare(pgNm(b),LOC))}
+  const gone=pgGone(PG.cur),all=PG.cur.ct?PG.cur.ids:[...PEOPLE.map(p=>p.id),...pgPeople(PG.cur.rule).filter(id=>!PEOPLE.some(p=>p.id===id)&&!gone.includes(id))];
+  PG.order=all.filter(id=>!q||norm(pgNm(id)).includes(q)).sort((a,b)=>(sel.has(b)-sel.has(a))||(pgCnt(cnt,b)-pgCnt(cnt,a))||pgNm(a).localeCompare(pgNm(b),LOC))}
 // Hinweis unter einer Klammer, die wegen gelöschter Personen nichts mehr trifft (die oberste meldet Blade 1)
 function pgBrWarn(g){const gone=new Set(pgGone(PG.cur));if(!pgDead(g,gone))return '';const k=pgPeople(g).filter(id=>gone.has(id)).length;
   return `<p class="err" style="margin:4px 0 0">⚠ ${plural(k,'Person','Personen')} dieser Klammer gibt es in Immich nicht mehr. Die Klammer trifft kein Foto.</p>`}
 function pgB2(){if(!PG.cur)return;feDraw('pg');const P=fePk('pg');if(!P||!$('pgRows'))return;const sel=pgSelIds(),cnt=PG.counts;
-  $('pgN').innerHTML=(P.g===PG.cur.rule?'<span>zur ganzen Gruppe</span>':`<span>zu:</span> ${feText('pg',P.g,false)}`)+` · <span>${sel.size} ausgewählt</span>`;$('pgQ').hidden=PEOPLE.length<8;
+  $('pgN').innerHTML=(P.g===PG.cur.rule?'<span>zur ganzen Gruppe</span>':`<span>zu:</span> ${feText('pg',P.g,false)}`)+` · <span>${sel.size} ausgewählt</span>`;$('pgQ').hidden=(PG.cur.ids||PEOPLE).length<8;
   $('pgRows').innerHTML=PG.order.map(id=>{const nm=pgNm(id),lb=nm||'Gelöschte Person';return `<tr class="r${sel.has(id)?' sel':''}" onclick="pgToggle('${id}')"><td class="ck"><input type="checkbox"${sel.has(id)?' checked':''} tabindex="-1" onclick="event.preventDefault()" aria-label="${esc(lb)}"></td>
-    <td class="nm"><img src="${thumb(id)}" alt="" loading="lazy">${nm?`<span translate="no">${esc(nm)}</span>`:'<span class="muted">Gelöschte Person</span>'}</td><td class="num">${cnt?(cnt[id]??0).toLocaleString(LOC):'…'}</td></tr>`}).join('')}
+    <td class="nm"><img src="${thumb(id)}" alt="" loading="lazy">${nm?`<span translate="no">${esc(nm)}</span>`:'<span class="muted">Gelöschte Person</span>'}</td><td class="num">${cnt?pgCnt(cnt,id).toLocaleString(LOC):'…'}</td></tr>`}).join('')}
 function pgChanged(){pgB1();pgB2();pgSave()}
 function pgToggle(id){const P=fePk('pg');if(!P)return;const l=P.g.items,i=l.findIndex(x=>!isG(x)&&x.person===id);if(i>=0)l.splice(i,1);else l.push({person:id});feDone('pg')}
 function pgClear(){if(!PG.cur)return;PG.cur.rule.items=[];feDone('pg')}
@@ -4492,7 +4989,7 @@ function lkOpen(id,lv=0,B=LB){const l=LK.links.find(x=>x.id===id);if(!l)return;L
 // ZIP-Download in Geteilte Links (1.0.203): dieselben Felder wie «Teilen» in ZIP-Downloads, dazu der Sprung dorthin
 async function zipLinkOpen(l,lv,B){if(!ZIPL||!ZIPL.zips.some(z=>z.id===l.zip))await zipLoad();const z=ZIPL&&ZIPL.zips.find(x=>x.id===l.zip);if(!z)return;
   const bd=`<div class="paneSection"><div class="lkSrcRow" style="margin-top:0"><span class="tag" title="Quelle">ZIP-Download</span><span class="muted">${esc(zipSt(z))} · ${esc(zipMedia(z))} · ${plural(z.downloads||0,'Download','Downloads')}</span></div>
-      <button type="button" class="stat" style="margin-top:8px" onclick="view('zips',1);setTimeout(()=>zipOpen('${esc(z.id)}'),300)"><span><b>In ZIP-Downloads öffnen</b> <span class="muted">Inhalt, Grösse, Downloads</span></span><span class="go" aria-hidden="true">›</span></button></div>`
+      <button type="button" class="stat" style="margin-top:8px" onclick="view('zips');setTimeout(()=>zipOpen('${esc(z.id)}'),300)"><span><b>In ZIP-Downloads öffnen</b> <span class="muted">Inhalt, Grösse, Downloads</span></span><span class="go" aria-hidden="true">›</span></button></div>`
     +(z.status==='expired'?`<div class="paneSection"><p class="muted">Abgelaufen. Die App löscht abgelaufene ZIPs selbst.</p><div class="btnRow"><button type="button" class="danger" onclick="zipDo(zipDel,'${esc(z.id)}')">ZIP-Download löschen</button></div></div>`:zipShareHtml(z));
   B.open('link',z.title,bd,{level:lv,kicker:'ZIP-Download',onClose:()=>{LKsel=null;lkRender()}});LKST=B;LKsel=l.id;lkRender()}
 function lkPhotos(id){const l=LK.links.find(x=>x.id===id);if(!l||!l.albumId)return;
@@ -4595,7 +5092,7 @@ function nwFiles(){const S=NW.objs,box=$('nwFRes');if(!box)return;
   box.innerHTML=NW.hits.length?`<div class="ogrid">${NW.hits.map(tile).join('')}</div>${NW.more?'<p class="muted">Mehr Treffer als angezeigt – Suche genauer machen.</p>':''}`
     :NW.found===0?'<p class="muted">Nichts gefunden.</p>':'';
   const L=[...S.values()],v=L.filter(o=>o.type==='VIDEO').length;
-  $('nwFSel').innerHTML=L.length?`<div class="btnRow doneRow"><span class="muted" style="margin-right:auto">${L.length} ausgewählt${v?` (${plural(v,'Film','Filme')})`:''}</span>
+  $('nwFSel').innerHTML=L.length?`<div class="btnRow doneRow"><span class="muted" style="flex:1 0 100%">${L.length} ausgewählt${v?` (${plural(v,'Film','Filme')})`:''}</span>
     <button onclick="NW.objs.clear();nwFiles()">Leeren</button><button class="pri" onclick="nwFilesGo()">Weiter</button></div>`:''}
 function nwOT(id){const o=NW.hits.find(x=>x.id===id);if(!o)return;NW.objs.has(id)?NW.objs.delete(id):NW.objs.set(id,o);nwFiles()}
 function nwFilesGo(){const L=[...NW.objs.values()];if(!L.length)return;
@@ -4649,13 +5146,20 @@ function durSet(sel,inp,frm){const v=$(sel).value,t=ymd(new Date()),f=frm&&$(frm
 function fromSet(inp){const t=ymd(new Date());$(inp).min=t;$(inp).value=t}
 function fromErr(b){if(b.validFrom&&b.validFrom<ymd(new Date()))return '«Gültig ab» liegt in der Vergangenheit.';
   return b.validFrom&&b.expiresAt&&b.expiresAt<b.validFrom?'Der Link läuft ab, bevor er gilt. Bitte «Gültig ab» oder «Gültig bis» ändern.':''}
+// wie nlLost: Liste und Personen neu laden, einige Male, bis nichts Gewähltes mehr offen ist
+async function nwLost(t){const step=async()=>{await loadLinks();if(t.kind!=='album')return false;
+    const d=await j('/api/share/album/'+encodeURIComponent(t.id),{quiet:true}).catch(()=>null);if(!d||NW.target!==t||LB.level('how')<0)return false;
+    d.links.forEach(l=>l.code&&NW.has.add(l.code));NW.has.forEach(c=>NW.sel.delete(c));nwPeople();
+    if(NW.sel.size||$('nwNone').checked)return false;$('nwErr').innerHTML='<span class="fine">Geteilt. Die Antwort kam zu spät, die Links sind aber angelegt.</span>';return true};
+  if(await step())return;
+  (async()=>{for(const s of [3,7,20]){await new Promise(f=>setTimeout(f,s*1000));if(NW.target!==t||LB.level('how')<0||await step())return}})().catch(()=>{})}
 async function nwSave(){const t=NW.target,body={codes:[...NW.sel],withoutPerson:$('nwNone').checked,
     allowDownload:$('nwDl').checked,showMetadata:$('nwMeta').checked,expiresAt:$('nwExp').value,password:$('nwPw').value,validFrom:$('nwFrom').value};
   if(t.kind==='album')body.albumId=t.id;else{body.assetIds=t.kind==='asset'?[t.id]:t.ids;body.title=$('nwTitle').value.trim()||(t.kind==='assets'?t.name:'')}
   if(!body.codes.length&&!body.withoutPerson){$('nwErr').textContent='Bitte mindestens eine Person wählen (oder «Link ohne Person»).';return}
   const fe=fromErr(body);if(fe){$('nwErr').textContent=fe;return}
   $('nwErr').textContent='';let r;
-  try{r=await j('/api/links',{method:'POST',body:JSON.stringify(body)})}catch(e){$('nwErr').textContent=e.message;return}
+  try{r=await j('/api/links',{method:'POST',body:JSON.stringify(body)})}catch(e){$('nwErr').innerHTML=linkErrH(e,t.kind==='album'&&!body.withoutPerson);if(e.lost)await nwLost(t);return}
   if(r.created){toast('✓ Link erstellt und geteilt','ok',2500);umTrack('Geteilt',{quelle:'app',art:'link'})}
   const who=c=>c?((SH.people.find(p=>p.code===c)||{}).label||c):'Allgemein';
   $('nwOut').innerHTML=`<div class="paneSection"><h4>${r.created?plural(r.created,'Link','Links')+' erstellt':'Keine neuen Links'}${r.existing?` · ${r.existing} schon vorhanden`:''}</h4>
@@ -4883,9 +5387,10 @@ $('familyBtn').onclick=()=>view('family',1);
 loadFamily();
 j('/api/about').then(r=>{ABOUT=r;abSum(r.immich);clSum();admSum()}).catch(()=>abSum(null));
 stLoad().catch(()=>{});
-{const h=location.hash.slice(1),k=h==='admin'?h:Object.keys(VIEWS).find(x=>x===h);
-  if(k)view(k);else if(h!=='-'&&innerWidth>860)view('start');HISTPUSH=true}
-addEventListener('popstate',()=>{const h=location.hash.slice(1);if(h==='neu')return;
+{const [h,tb]=location.hash.slice(1).split('&tab='),k=h==='admin'?h:Object.keys(VIEWS).find(x=>x===h);
+  if(tb)CT_BT.ct=CT_BT.ctg=tb;if(k)view(k);else if(h!=='-'&&innerWidth>860)view('start');HISTPUSH=true}
+addEventListener('popstate',()=>{const h=location.hash.slice(1).split('&')[0];if(h==='neu')return;
+  const s=BLADESETS.find(b=>b.visible());if(s&&s.back&&s.back.v===h&&s.back.v!==VIEW){act(()=>s.goBack(1));return}
   if(!h||h==='-')view(null,0,1);else view(VIEWS[h]||h==='admin'?h:'alben',0,1)})
 const startNew=location.hash==='#neu';
 addEventListener('hashchange',()=>{if(location.hash==='#neu'){history.replaceState(null,'',location.pathname);view('alben');openEdit()}});

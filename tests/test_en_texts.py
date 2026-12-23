@@ -51,6 +51,7 @@ def known(s):
 
 def scan():
     src = open(os.path.join(APP, "index.html"), encoding="utf-8").read()
+    src += "\n<script>" + open(os.path.join(APP, "contacts-ui.js"), encoding="utf-8").read() + "</script>"  # Kontaktliste
     found = {}
 
     def add(s, where, strict=False):

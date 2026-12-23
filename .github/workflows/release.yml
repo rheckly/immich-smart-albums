@@ -33,7 +33,7 @@ jobs:
       - run: pip install -r app/requirements.txt
       - run: python tests/test_app.py
       - run: python tests/test_en_texts.py
-      - run: for t in family_settings family_status contacts contacthub zipdl hub jobs monitor; do python "tests/test_$t.py"; done
+      - run: for t in family_settings family_status contacts contacthub contactimport contactsmart sharelinks zipdl hub jobs monitor; do python "tests/test_$t.py"; done
       - name: Version
         if: github.ref_type == 'tag'
         run: |

@@ -111,3 +111,21 @@ Protokoll anzeigen ({0} übernommen${sk?
 fdPk upFdT
 Videos sind gesperrt, darum fehlen sie hier.
 Falträtsel
+${E(t('Aktionen für die Auswahl'))}
+${E(t('Alle Treffer auswählen'))}
+${ctBtn('Verknüpfen',
+${ctBtn('Verknüpfung lösen',
+${ctBtn(url?'Anderes Bild':'Bild wählen',
+,'pri')}${ctBtn('Verknüpfen',
+Gruppe «{0}» löschen? {1}{2}
+Sie steckt in 1 Regel, die danach stoppt.
+mit …
+{0} dann übrig bleiben.',t(o.filterNoun)))}
+{0} löschen? {1}
+{0} löschen? {1}{2}
+{0})">Hinzufügen
+{1} öffnen',o.name(r)))}
+{4} auswählen',o.name(r)))}
+ctDet ctTabd
+ctRow ctBx
+ctRow ctBx ctImpB

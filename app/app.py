@@ -15,6 +15,7 @@ Nur Python-Standardbibliothek (läuft in python:3.12-alpine); einzig die Linkvor
 """
 import base64
 import concurrent.futures
+import functools
 import hashlib
 import hmac
 import html
@@ -41,7 +42,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # eigene Module 
 import auth  # noqa: E402
 import board as boardmod  # noqa: E402
 import contacthub  # noqa: E402
+import contactimport  # noqa: E402
 import contacts as contactsmod  # noqa: E402
+import contactsmart  # noqa: E402
 import family  # noqa: E402
 import gallery  # noqa: E402
 import immich  # noqa: E402
@@ -614,7 +617,7 @@ def pgroup_missing(tree):
     ids = rule_refs(tree)["pgroup"]
     if not ids:
         return []
-    by = {g["id"]: g for g in load_pgroups()}
+    by = {g["id"]: g for g in all_pgroups()}
     out = [f"Gruppe ohne Person: {by[i]['label']}" for i in sorted(ids) if i in by and not pgroup_people(by[i]["rule"])]
     return (["Gruppe fehlt"] if ids - by.keys() else []) + out  # ID sagt dem Benutzer nichts
 
@@ -631,7 +634,7 @@ def expand_pgroups(tree, by=None):
     if by is None:
         if not rule_refs(tree)["pgroup"]:
             return tree
-        by = {g["id"]: g for g in load_pgroups()}
+        by = {g["id"]: g for g in all_pgroups()}
     if "pgroup" in tree:
         g = by.get(tree["pgroup"])
         return pgroup_tree(g) if g and pgroup_people(g["rule"]) else {"op": "or", "items": [], "without": []}
@@ -645,7 +648,7 @@ def pgroup_dead_in(tree, known):
     """Namen der Gruppen (nicht im «ohne»), die wegen gelöschter Personen kein Foto mehr treffen."""
     ids = {n["pgroup"] for n, neg in rule_leaves(tree) if "pgroup" in n and not neg}
     out = []
-    for g in load_pgroups() if ids else []:
+    for g in all_pgroups() if ids else []:
         if g["id"] in ids:
             rule = pgroup_norm(g["rule"])
             gone = {i for i in pgroup_people(rule) if i not in known}
@@ -1812,7 +1815,7 @@ def person_links(links=None, anon=None):
             if labels.count(r["person"]) > 1:
                 r["person"] += f" ({code[:4]}…)"
             r.update(info[r["slugs"][0]], url=f"{SHARE_URL}/s/{urllib.parse.quote(r['slugs'][0])}",
-                     overview=f"{OVERVIEW_URL}/s/{urllib.parse.quote(code)}")
+                     overview=ov_url(code))
         out[album] = sorted(rows, key=lambda r: (not r["valid"], r["person"].lower()))
     return out
 
@@ -1913,38 +1916,83 @@ def code_id(code):
 
 
 _links_cache = {"at": 0, "links": [], "objects": []}
+_links_new = []  # (Zeit, "links"/"objects", Eintrag): eben angelegte Links, damit ein gleichzeitiges Neuladen sie nicht verliert
+_links_lock = threading.Lock()
 
 
-def album_links(fresh=False, data=None):  # data: schon geladene (Alben, Links), dann ohne eigene Abfrage
+def link_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def link_live(x, pend, now):
+    """Link gilt: nicht abgelaufen, oder bis «Gültig ab» gesperrt (Eintrag in link_valid.json)."""
+    return bool((pend.get(x["id"]) or {}).get("from")) or not (x.get("expiresAt") and x["expiresAt"] < now)
+
+
+def link_entry(x, album, pend, now):
+    """Immich-Link als Eintrag für _links_cache: ("links" oder "objects", Eintrag), None wenn abgelaufen oder ohne Adresse.
+    Gesperrt bis «Gültig ab»: mit "from", die Übersicht zeigt sie ausgegraut."""
+    if not x.get("slug") or not link_live(x, pend, now):
+        return None
+    frm = (pend.get(x["id"]) or {}).get("from", "")
+    if x.get("type") == "ALBUM" and album:
+        return "links", {"slug": x["slug"], "name": album.get("albumName") or x.get("description") or x["slug"],
+                         "id": x["id"], "albumId": album.get("id", ""), "dl": bool(x.get("allowDownload")), "from": frm,
+                         "password": bool(x.get("password")), "thumb": album.get("albumThumbnailAssetId") or "", "count": album.get("assetCount") or 0,
+                         "start": (album.get("startDate") or "")[:10], "end": (album.get("endDate") or "")[:10]}
+    assets = [a for a in x.get("assets") or [] if not a.get("isTrashed")] if x.get("type") == "INDIVIDUAL" else []
+    if not assets:
+        return None
+    first = assets[0]
+    return "objects", {"slug": x["slug"], "id": x["id"], "from": frm, "name": x.get("description") or first.get("originalFileName") or x["slug"],
+                       "password": bool(x.get("password")), "thumb": first["id"], "count": len(assets),
+                       "ids": [a["id"] for a in assets], "videos": [a["id"] for a in assets if a.get("type") == "VIDEO"],
+                       "type": first.get("type") or "IMAGE", "duration": first.get("duration") or "",
+                       "date": (first.get("localDateTime") or first.get("fileCreatedAt") or "")[:10]}
+
+
+def album_links(fresh=False, data=None, since=None):
     """Alle gültigen Album-Links in Immich als {slug, name, id, albumId, thumb, count, start, end}
-    – kurz zwischengespeichert, damit der öffentliche Port Immich nicht bei jedem Aufruf abfragt."""
+    – kurz zwischengespeichert, damit der öffentliche Port Immich nicht bei jedem Aufruf abfragt.
+    data: schon geladene (Alben, Links), dann ohne eigene Abfrage; since: Beginn dieser Abfrage."""
     if fresh or data or time.time() - _links_cache["at"] > 60:
-        out, objs, today = [], [], datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-        pend = load_valid()  # gesperrt bis «Gültig ab»: mit "from", die Übersicht zeigt sie ausgegraut
+        since, out = since or time.time(), {"links": [], "objects": []}
         # Anzahl, Zeitraum und Titelbild liefert nur /albums (in /shared-links fehlen sie)
         albums, shared = data or ([a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)], api("GET", "/shared-links"))
-        info = {a["id"]: a for a in albums}
+        info, pend, now = {a["id"]: a for a in albums}, load_valid(), link_now()
         for x in shared:
             album = x.get("album") or {}
-            album = dict(album, **info.get(album.get("id"), {}))
-            frm = (pend.get(x["id"]) or {}).get("from", "")
-            live = frm or not (x.get("expiresAt") and x["expiresAt"] < today)
-            if x.get("type") == "ALBUM" and x.get("slug") and album and live:
-                out.append({"slug": x["slug"], "name": album.get("albumName") or x.get("description") or x["slug"],
-                            "id": x["id"], "albumId": album.get("id", ""), "dl": bool(x.get("allowDownload")), "from": frm,
-                            "password": bool(x.get("password")), "thumb": album.get("albumThumbnailAssetId") or "", "count": album.get("assetCount") or 0,
-                            "start": (album.get("startDate") or "")[:10], "end": (album.get("endDate") or "")[:10]})
-            elif x.get("type") == "INDIVIDUAL" and x.get("slug") and live:
-                assets = [a for a in x.get("assets") or [] if not a.get("isTrashed")]
-                if assets:
-                    first = assets[0]
-                    objs.append({"slug": x["slug"], "id": x["id"], "from": frm, "name": x.get("description") or first.get("originalFileName") or x["slug"],
-                                 "password": bool(x.get("password")), "thumb": first["id"], "count": len(assets),
-                                 "ids": [a["id"] for a in assets], "videos": [a["id"] for a in assets if a.get("type") == "VIDEO"],
-                                 "type": first.get("type") or "IMAGE", "duration": first.get("duration") or "",
-                                 "date": (first.get("localDateTime") or first.get("fileCreatedAt") or "")[:10]})
-        _links_cache.update(at=time.time(), links=out, objects=objs)
+            e = link_entry(x, dict(album, **info.get(album.get("id"), {})), pend, now)
+            if e:
+                out[e[0]].append(e[1])
+        with _links_lock:
+            have = {x["id"] for x in shared}
+            for t, kind, e in _links_new:  # während dieser Abfrage angelegt
+                if t >= since and e["id"] not in have:
+                    out[kind].append(e)
+            _links_new[:] = [n for n in _links_new if n[0] > time.time() - 600]
+            _links_cache.update(at=time.time(), **out)
     return _links_cache["links"]
+
+
+def remember_link(x, album=None):
+    """Eben angelegten Link in den Zwischenspeicher nachtragen, statt alle Alben und Links neu zu laden."""
+    e = link_entry(x, album or {}, load_valid(), link_now())
+    if e:
+        with _links_lock:
+            _links_new.append((time.time(), *e))
+            if all(y["id"] != e[1]["id"] for y in _links_cache[e[0]]):
+                _links_cache[e[0]] = _links_cache[e[0]] + [e[1]]
+
+
+def shared_now():
+    """Alle Immich-Links mit Adresse als {slug, albumId, live}, frisch und mit einer einzigen Abfrage: Grundlage für neue Links.
+    Abgelaufene gelten nicht als geteilt (live), ihre Adresse ist in Immich aber weiterhin belegt."""
+    shared = api("GET", "/shared-links")
+    pend, now = load_valid(), link_now()
+    return [{"slug": x["slug"], "live": link_live(x, pend, now),
+             "albumId": ((x.get("album") or {}).get("id") or x.get("albumId") or "") if x.get("type") == "ALBUM" else ""}
+            for x in shared if x.get("slug")]
 
 
 def object_links(fresh=False):
@@ -1964,8 +2012,8 @@ def code_albums(code):
     dessen Link-Adresse mit <Code>- beginnt (so landen neu geteilte Alben bei derselben Person).
     Ergibt {"albums": [(Titel, Immich-Slug)], "slugs": {Adress-Slug: Immich-Slug}} oder None."""
     c = known_codes().get(code)
-    if c is None:
-        return None
+    if c is None:  # Kontakt, mit dem noch nichts geteilt ist: leere Übersicht
+        return {"albums": [], "slugs": {}} if contact_spare(code) else None
     slugs, links = dict(c["slugs"]), album_links()
     have = {s for _, s in c["albums"]}
     album_of = {x["slug"]: x["albumId"] for x in links}
@@ -2047,6 +2095,13 @@ class PgroupMissing(Exception):
 def load_pgroups():
     data = load_json_file(PGROUP_FILE)
     return data.get("groups", []) if isinstance(data, dict) else []
+
+
+def all_pgroups():
+    """Personen-Gruppen und Gruppen aus Kontakten (1.0.237); deren Mitglieder stehen hier schon als Immich-Gesichter."""
+    ct = CONTACT_SMART.face_groups()
+    ids = {g["id"] for g in ct}  # übernommene Gruppe (1.0.238): gleiche ID, es gilt die aus Kontakten
+    return [g for g in load_pgroups() if g["id"] not in ids] + ct
 
 
 def save_pgroups(groups):
@@ -2176,7 +2231,7 @@ def pgroup_names():
 
 
 def pgroups_sorted():
-    return sorted(load_pgroups(), key=lambda g: g["label"].lower())
+    return sorted(all_pgroups(), key=lambda g: g["label"].lower())
 
 
 def pgroup_uses():
@@ -2192,8 +2247,10 @@ def pgroup_uses():
 
 
 def pgroups_admin():
-    nm, uses = pgroup_names(), pgroup_uses()
-    return {"groups": [dict(pgroup_view(g, nm), rule=g["rule"], uses=uses.get(g["id"], 0)) for g in pgroups_sorted()],
+    nm, uses, own = pgroup_names(), pgroup_uses(), {g["id"] for g in load_pgroups()}
+    # contacts: Gruppe aus Kontakten, gepflegt unter «Kontakte», hier nur zur Auswahl in Formeln
+    return {"groups": [dict(pgroup_view(g, nm), rule=g["rule"], uses=uses.get(g["id"], 0), contacts=g["id"] not in own)
+                       for g in pgroups_sorted()],
             "names_ok": nm is not None}
 
 
@@ -2240,8 +2297,32 @@ def pgroup_update(gid, p):
             g["label"] = clean_pgroup_label(p["label"])
         if "rule" in p:
             g["rule"] = clean_pgroup_rule(p["rule"])
+        contact_pgroup(g, p)
         save_pgroups(groups)
     return {"ok": True}
+
+
+def contact_pgroup(g, p):
+    """Übernommene Gruppe (1.0.238) in der alten Ansicht geändert: gilt auch für die Gruppe aus Kontakten."""
+    ct = next((x for x in CONTACT_SMART.groups() if x["id"] == g["id"]), None)
+    if not ct:
+        return
+    b, of = {}, {CONTACT_SMART.get(c).get("face"): c for c in [x["id"] for x in CONTACT_SMART.people()]}
+    if "label" in p:
+        b["name"] = g["label"]
+    if "rule" in p:
+        def turn(n):
+            if "person" not in n:
+                return {"op": n["op"], "items": [turn(x) for x in n["items"]]}
+            if n["person"] not in of:
+                raise ValueError("Dieses Gesicht gehört noch zu keinem Kontakt. Zuerst unter «Kontakte» verknüpfen")
+            return {"contact": of[n["person"]]}
+        if any(not CONTACT_SMART.get(c).get("face") for c in contactsmart.rule_contacts(ct["rule"])):
+            raise ValueError("Die Formel enthält Kontakte ohne Gesicht. Bitte unter «Kontakte» ändern")
+        b["rule"] = turn(g["rule"])
+        b["members"] = list(dict.fromkeys(ct["members"] + contactsmart.rule_contacts(b["rule"])))
+    CONTACT_SMART.edit_group(g["id"], b)
+    contact_mirror_group(g["id"])
 
 
 def pgroup_delete(gid):
@@ -2251,6 +2332,8 @@ def pgroup_delete(gid):
         if not g:
             raise PgroupMissing("Personen-Gruppe nicht gefunden")
         save_pgroups([x for x in groups if x["id"] != gid])
+        if gid in {x["id"] for x in CONTACT_SMART.groups()}:
+            contact_unlink_code(CONTACT_SMART.delete_group(gid).get("code"))
     protocol(f"Personen-Gruppe «{g['label']}» gelöscht")
     return {"ok": True}
 
@@ -2313,6 +2396,84 @@ def update_person(code, **fields):
         persons[code] = r
         save_persons(persons)
         return r
+
+
+_follow = threading.local()
+
+
+def follow_state():
+    """Stand der zugeordneten Codes in «Personen» (Name, Angaben, Bild)."""
+    persons, names, pics, codes = load_persons(), load_rcpt(), load_pics(), known_codes()
+    return {c: {**person_rec(c, persons, pics), "name": names.get(c) or "", "pic": pics.get(c) or {}} if c in codes else None
+            for c in CONTACT_SMART.owners()}
+
+
+def contact_follow(fn):
+    """Für Funktionen, die «Personen» ändern: danach Geändertes an Kontakt oder Gruppe übertragen. Geht das nicht (z. B. E-Mail
+    vergeben), gilt wieder der Stand des Kontakts, und die Meldung sagt warum."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        if getattr(_follow, "on", False):
+            return fn(*a, **kw)
+        _follow.on, before, errs = True, follow_state(), []
+        try:
+            return fn(*a, **kw)
+        finally:
+            try:
+                errs = follow_apply(before)
+            finally:
+                _follow.on = False
+            if errs and not sys.exc_info()[0]:
+                raise ValueError(errs[0])
+    return run
+
+
+def ov_addr(code, persons=None):
+    """Adresse der Albumübersicht /s/<…>: der Code, nach «Neuer Link» die neue Adresse. Album-Links behalten den Code."""
+    return (((load_persons() if persons is None else persons).get(code) or {}).get("ov") or {}).get("addr") or code
+
+
+def ov_url(code, persons=None):
+    return f"{OVERVIEW_URL}/s/{urllib.parse.quote(ov_addr(code, persons))}"
+
+
+def ov_code(addr):
+    """Code zu einer aufgerufenen Adresse: (Code, ersetzt). ersetzt = seit «Neuer Link» gilt eine andere Adresse."""
+    if NEW_CODE.fullmatch(addr):
+        for code, r in load_persons().items():
+            if (r.get("ov") or {}).get("addr") == addr:
+                return code, False
+        # Vorgemerkte Adresse eines Kontakts, der seither einen anderen Code hat (Übernahme aus «Personen»): Der Link führt dorthin
+        ref = CONTACT_SMART.spare(addr)
+        code = contact_code((CONTACT_SMART.group(ref[1]) if ref[0] == "group" else CONTACT_SMART.get(ref[1])).get("code")) if ref else ""
+        if code:
+            return code, ov_addr(code) != code
+    return addr, ov_addr(addr) != addr
+
+
+def access_state(a):
+    """Zugang einer Landingpage (off, until = letzter gültiger Tag): on, off oder exp (abgelaufen)."""
+    return "off" if a.get("off") else "exp" if a.get("until") and a["until"] < local_today() else "on"
+
+
+def access_fields(b, a):
+    """Änderung an einer Landingpage {"do": "on"|"off"} oder {"until": JJJJ-MM-TT|""}. Antwort: neue Felder, None = weg."""
+    if "until" in b:
+        until = str(b["until"] or "")
+        if until:
+            last = (date.fromisoformat(local_today()) + timedelta(days=3650)).isoformat()
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+                raise ValueError("until: JJJJ-MM-TT oder leer")
+            date.fromisoformat(until)
+            if not local_today() <= until <= last:
+                raise ValueError("«bis» muss zwischen heute und 10 Jahren liegen")
+        return {"until": until or None}
+    if b.get("do") == "off":
+        return {"off": True}
+    if b.get("do") == "on":  # abgelaufen: wie bei den geteilten Links 30 Tage ab heute
+        exp = access_state(dict(a, off=None)) == "exp"
+        return {"off": None, **({"until": (date.fromisoformat(local_today()) + timedelta(days=30)).isoformat()} if exp else {})}
+    raise ValueError("do: on, off oder new, sonst until")
 
 
 def person_name(code):
@@ -2427,6 +2588,7 @@ def check_day(v, name):
     return v
 
 
+@contact_follow
 def person_set(code, b):
     """Angaben aus P2, jede für sich (speichert sofort): first, last, group, greet, name, email, phone, birth, pw."""
     check_person(code)
@@ -2494,6 +2656,7 @@ def person_names(code, b):
         act(f"Anrede von '{who}' geändert", who)
 
 
+@contact_follow
 def person_members(code, members):
     """Mitglieder einer Gruppe ersetzen (Liste von Codes). Keine Gruppe in einer Gruppe, nicht sich selbst."""
     check_person(code)
@@ -2540,6 +2703,7 @@ def names_plan():
     return {"people": out}
 
 
+@contact_follow
 def names_apply(items):
     """Angehakte Einträge der Prüfliste speichern: [{code, first, last, group}]. Der Anzeigename bleibt."""
     if not isinstance(items, list):
@@ -2578,6 +2742,7 @@ def set_person_pw(code, pw):
     return {"links": n, "errors": errors}
 
 
+@contact_follow
 def person_link(code, pid):
     """Mit einer Immich-Person verknüpfen (pid) oder die Verknüpfung lösen (""). Das Profilbild bleibt;
     ohne Bild wird das Titelbild der Immich-Person zum Profilbild, ohne Geburtstag gilt der aus Immich."""
@@ -2607,6 +2772,7 @@ def person_link(code, pid):
     return person_detail(code)
 
 
+@contact_follow
 def person_sync(code, what, way):
     """Geburtstag, Profilbild oder Name mit der verknüpften Immich-Person abgleichen: push = an Immich, pull = aus Immich.
     Name: push gibt den Anzeigenamen an Immich; pull übernimmt den Immich-Namen als Anzeigenamen und teilt ihn in Vor-/Nachname."""
@@ -2791,6 +2957,7 @@ def persons_csv_plan(text):
     return out
 
 
+@contact_follow
 def persons_csv_apply(text):
     """Import übernehmen: Vorschau neu rechnen und die gültigen Änderungen schreiben, ein Protokoll-Eintrag pro Person.
     Ein geänderter Geburtstag geht bei verknüpften Personen auch an Immich (wie «An Immich übergeben» im Personen-Panel)."""
@@ -2888,6 +3055,7 @@ def person_reactivate(code):
     return {"links": n, "errors": errors}
 
 
+@contact_follow
 def person_delete(code):
     """Endgültig: alle Links weg, Code gesperrt (retire_code), Angaben und Beziehungen weg. Alben und Immich-Person bleiben."""
     check_person(code)
@@ -2903,6 +3071,7 @@ def person_delete(code):
     return r
 
 
+@contact_follow
 def person_rel(code, rel):
     """Beziehungen {Code: Art} ersetzen, gilt in beide Richtungen (bei der anderen Person in Gegenrichtung)."""
     check_person(code)
@@ -2933,6 +3102,7 @@ def person_rel(code, rel):
     return {"rel": rel}
 
 
+@contact_follow
 def person_sa(code, def_id):
     """Personen-Smart-Album verknüpfen (höchstens eins) oder lösen (""). Nur Typ Person mit der verknüpften Immich-Person."""
     check_person(code)
@@ -2981,6 +3151,7 @@ def pic_url(pic):
     return f"/api/assets/{pic['asset']}/thumb" if pic.get("asset") else ""
 
 
+@contact_follow
 def set_pic(code, person="", asset=""):
     """Profilbild einer Person: Titelbild einer Immich-Person (verknüpft sie auch, falls noch keine verknüpft ist)
     oder ein eigenes Foto; beides leer = Bild entfernen. Seit 1.0.109 löst ein Foto die Verknüpfung nicht mehr."""
@@ -3745,16 +3916,15 @@ def link_options(o):
     return body
 
 
-def new_link(album_id, code="", allow_download=False, opts=None):
-    """Neuer Link für ein Album – mit Person (erscheint auf ihrer Übersicht) oder ohne (/share/<key>)."""
+def new_link(album_id, code="", allow_download=False, opts=None, album=None):
+    """Neuer Link für ein Album – mit Person (erscheint auf ihrer Übersicht) oder ohne (/share/<key>). album: schon geladenes Album."""
     opts = {"allowDownload": allow_download} if opts is None else opts
     if code:
         return share_album(code, album_id, opts=opts)
-    album = api("GET", f"/albums/{check_id(album_id)}")
+    album = album or api("GET", f"/albums/{check_id(album_id)}")
     body = link_options(opts)
     frm = body.get("_validFrom", "")
     r = post_link({"type": "ALBUM", "albumId": album["id"], **body, "description": album.get("albumName", "")})
-    album_links(fresh=True)
     act(f"Link für '{album.get('albumName', '')}' erstellt (Allgemein){valid_note(frm)}")
     return {"url": link_ref(r)["url"], "new": True}
 
@@ -3771,9 +3941,12 @@ def new_links(album_id, codes, without_person=False, opts=None):
     known = known_codes()
     if any(c not in known for c in codes):
         raise ValueError("Unbekannte Person")
-    out = [dict(share_album(c, album_id, opts=opts), code=c) for c in codes]
+    # Album und Linkliste einmal für alle Personen: Mehr Abfragen dauern bei vielen Alben länger als der Proxy wartet (504)
+    album = api("GET", f"/albums/{check_id(album_id)}")
+    links = shared_now() if codes else []
+    out = [dict(share_album(c, album_id, opts=opts, links=links, album=album), code=c) for c in codes]
     if without_person:
-        out.append(dict(new_link(album_id, opts=opts), code=""))
+        out.append(dict(new_link(album_id, opts=opts, album=album), code=""))
     kick_previews()
     return {"links": out, "created": sum(x["new"] for x in out), "existing": sum(not x["new"] for x in out)}
 
@@ -3853,12 +4026,13 @@ def backfill_created(index, names):
 def share_state():
     """Personen (Codes) mit ihren Alben und die Immich-Alben zur Auswahl."""
     # Immich nur einmal pro Liste fragen, alles gleichzeitig (1.0.161)
+    since = time.time()
     with concurrent.futures.ThreadPoolExecutor(5) as ex:
         f_own, f_shared = ex.submit(api, "GET", "/albums"), ex.submit(api, "GET", "/albums?shared=true")
         f_links, f_people, f_users = ex.submit(api, "GET", "/shared-links"), ex.submit(list_people), ex.submit(api, "GET", "/users")
     own_albums, shared_albums, all_links, people = f_own.result(), f_shared.result(), f_links.result(), f_people.result()
     index, names = known_codes(), load_rcpt()
-    links = album_links(data=(own_albums + shared_albums, all_links))
+    links = album_links(data=(own_albums + shared_albums, all_links), since=since)
     backfill_created(index, names)
     created, by_slug = created_slugs(), {x["slug"]: x for x in links}
     pics, out, by_name = load_pics(), [], {}
@@ -3894,13 +4068,13 @@ def share_state():
                 break
         last = max([(views.get(i) or {}).get("last") or "" for i in ids_of.get(code, [])]
                    + [(views.get("code:" + code) or {}).get("last") or ""])
-        out.append({"code": code, "name": names.get(code, ""), "overview": f"{OVERVIEW_URL}/s/{urllib.parse.quote(code)}",
+        out.append({"code": code, "name": names.get(code, ""), "overview": ov_url(code),
                     "new": bool(NEW_CODE.fullmatch(code)), "label": label, "albums": albums,
                     "pic": pic_url(pic), "person": rec.get("person", ""), "asset": pic.get("asset", ""),
                     "picPerson": pic.get("person", ""), "email": rec.get("email", ""), "phone": rec.get("phone", ""),
                     "pw": rec.get("pw", ""), "birth": rec.get("birth", ""), "rel": rec.get("rel") or {}, "sa": rec.get("sa", ""),
                     "off": off.get("since", ""), "last": last, "created": rec.get("created", ""),
-                    "first": rec.get("first", ""), "lastName": rec.get("last", ""), "group": bool(rec.get("group")),
+                    "first": rec.get("first", ""), "lastName": rec.get("last", ""), "group": bool(rec.get("group")), "contact": rec.get("contact", ""),
                     "greet": rec.get("greet", ""), "members": rec.get("members") or [], "groups": groups_of(code, persons),
                     "suggest": same[0] if len(same) == 1 and not rec.get("person") and not pic and not rec.get("group") else None})
     out.sort(key=lambda x: ((x["first"] or x["label"]).casefold(), x["label"].casefold()))  # nach Vorname (N3)
@@ -3951,18 +4125,17 @@ def share_state():
             "sourcesPending": _src_job["running"]}
 
 
-def share_album(code, album_id, allow_download=False, opts=None, links=None):
+def share_album(code, album_id, allow_download=False, opts=None, links=None, album=None, quiet=False):
     """Immich-Album mit einer Person teilen: Link <Code>-<album-slug>, erscheint auf ihrer Übersicht.
-    links (1.0.144, Sammelaktion): schon geladene Linkliste, wird lokal nachgeführt; dann ohne Protokolleintrag."""
+    links (aus shared_now), album: schon geladen, links wird nachgeführt; quiet (Sammelaktion): ohne Protokolleintrag."""
     if code not in known_codes():
         raise ValueError("Unbekannte Person")
     rec = person_rec(code)
     if rec.get("off"):
         raise ValueError(f"'{person_name(code)}' ist deaktiviert – zuerst reaktivieren")
-    album = api("GET", f"/albums/{check_id(album_id)}")
-    bulk = links is not None
-    links = links if bulk else album_links(fresh=True)
-    same = next((x for x in links if x["albumId"] == album["id"] and x["slug"].startswith(code + "-")), None)
+    album = album or api("GET", f"/albums/{check_id(album_id)}")
+    links = shared_now() if links is None else links
+    same = next((x for x in links if x["live"] and x["albumId"] == album["id"] and x["slug"].startswith(code + "-")), None)
     if same:
         return {"url": f"{SHARE_URL}/s/{urllib.parse.quote(same['slug'])}", "new": False}
     slug = new_slug(code, album.get("albumName", ""), links)
@@ -3971,13 +4144,13 @@ def share_album(code, album_id, allow_download=False, opts=None, links=None):
         opts["password"] = rec["pw"]
     body = link_options(opts)
     frm = body.get("_validFrom", "")
-    post_link({"type": "ALBUM", "albumId": album["id"], "slug": slug, **body, "description": album.get("albumName", "")})
-    if bulk:
-        links.append({"slug": slug, "albumId": album["id"], "name": album.get("albumName", "")})
-        return {"url": f"{SHARE_URL}/s/{urllib.parse.quote(slug)}", "new": True}
-    album_links(fresh=True)
-    act(f"Link für '{album.get('albumName', '')}' erstellt für '{load_rcpt().get(code) or code[:3] + '…'}'{valid_note(frm)}",
-        load_rcpt().get(code) or "")
+    post = {"type": "ALBUM", "albumId": album["id"], "slug": slug, **body, "description": album.get("albumName", "")}
+    r = post_link(post)  # nimmt _validFrom heraus und setzt dann die Sperre als Ablauf
+    links.append({"slug": slug, "albumId": album["id"], "live": True})
+    remember_link({**post, "id": r["id"]}, album)
+    if not quiet:
+        act(f"Link für '{album.get('albumName', '')}' erstellt für '{load_rcpt().get(code) or code[:3] + '…'}'{valid_note(frm)}",
+            load_rcpt().get(code) or "")
     return {"url": f"{SHARE_URL}/s/{urllib.parse.quote(slug)}", "new": True}
 
 
@@ -4000,7 +4173,7 @@ def connect_share(cid, album_id, allow_download=False):
     if not code:
         raise ValueError("Diese Person gibt es in Smart Albums nicht mehr")
     link = new_links(album_id, [code], opts={"allowDownload": bool(allow_download)})["links"][0]
-    return {"url": link["url"], "new": link["new"], "overview": f"{OVERVIEW_URL}/s/{urllib.parse.quote(code)}"}
+    return {"url": link["url"], "new": link["new"], "overview": ov_url(code)}
 
 
 def connect_unshare(album_id):
@@ -5327,14 +5500,14 @@ def start_share_bulk(code, album_ids, opts):
     def run():
         names = []
         try:
-            links = album_links(fresh=True)
+            links = shared_now()
             title = {}
             for q in ("", "?shared=true"):
                 for a in api("GET", "/albums" + q):
                     title.setdefault(a["id"], a.get("albumName") or "")
             for aid in album_ids:
                 try:
-                    r = share_album(code, aid, opts=opts, links=links)
+                    r = share_album(code, aid, opts=opts, links=links, quiet=True)
                     if r["new"]:
                         _sh_job["created"] += 1
                         names.append(title.get(aid) or aid)
@@ -5997,6 +6170,493 @@ CONTACT_SYNC = contacthub.Sync(os.path.join(DATA_DIR, "contacts-sync.json"), con
 CONTACT_HUB = contacthub.Hub(CONTACT_BOOK, contacthub.brand_keys(os.environ), CONTACT_SYNC.urls, log,
                              enabled=CONTACT_SYNC.on, shared=SMART_HUB_API_KEY, members=contact_members)
 CONTACT_MAX_BODY = 65536
+# Smart-Daten je Kontakt, unvollständige Kontakte und Gruppen aus Kontakten: nur hier, nie im Abgleich (1.0.237)
+CONTACT_SMART = contactsmart.Store(os.path.join(DATA_DIR, "contact_smart.json"), CONTACT_BOOK, REL_KINDS, REL_BACK)
+
+
+def contact_code(code):
+    """Code eines Kontakts oder einer Gruppe, solange es ihn noch gibt (unter «Personen» löschbar), sonst ""."""
+    return code if code and code in known_codes() else ""
+
+
+def contact_codes(ref):
+    """Alle Codes eines Kontakts oder einer Gruppe, zuerst der, über den er teilt (1.0.238: aus «Personen» können es mehrere sein)."""
+    data, codes = CONTACT_SMART.load(), known_codes()
+    main = next((g.get("code") for g in data["groups"] if g["id"] == ref), None) or (data["contacts"].get(ref) or {}).get("code")
+    return [c for c in dict.fromkeys([main] + [c for c, r in data["codes"].items() if r == ref]) if c and c in codes]
+
+
+def contact_mirror(cid):
+    """Hat der Kontakt einen Code, gelten seine Angaben auch dort: Übersicht /s/<Code>, Teilen und «Personen» lesen persons.json.
+    Passwort, «deaktiviert» und Links gehören dem Code und bleiben unberührt."""
+    c, r = CONTACT_SMART.person(cid), CONTACT_SMART.get(cid)
+    codes = contact_codes(cid) if c else []
+    for code in codes:
+        names = load_rcpt()
+        names[code] = CONTACT_SMART.name(cid)[:80]
+        save_rcpt(names)
+        update_person(code, contact=cid, first=c["first"], last=c.get("last") or None, email=c.get("email") or None,
+                      phone=c.get("phone") or None, birth=c["birth"] if re.match(r"\d{4}-", c.get("birth") or "") else None,
+                      greet=r.get("greet") or None, person=r.get("face") or "", sa=r.get("sa") or None, group=None, members=None)
+    if codes:
+        if contact_code(r.get("code")):
+            contact_mirror_pic(codes[0], r.get("pic"))  # ein weiterer Code behält sein Bild
+        contact_mirror_rel(cid)
+
+
+def contact_mirror_rel(cid):
+    """Beziehungen des Kontakts nach persons.json, in beide Richtungen. Was dort noch nicht entschieden ist (Prüfliste) oder zu
+    einer Gruppe oder einem nicht übernommenen Code gehört, bleibt stehen."""
+    with CONTACT_SMART.lock:
+        data, codes = CONTACT_SMART.load(), known_codes()
+        owner = {c: o for c, o in CONTACT_SMART.owners(data).items() if c in codes and CONTACT_SMART.person(o, data)}
+        rel, pairs = (data["contacts"].get(cid) or {}).get("rel") or {}, set(data["pairs"])
+        main = {c for c, o in owner.items() if (data["contacts"].get(o) or {}).get("code") == c}
+        with _person_lock:
+            persons, seen = load_persons(), set()
+            before = json.dumps(persons, sort_keys=True)
+            for a in [c for c, o in owner.items() if o == cid]:
+                for b, o in owner.items():
+                    if o == cid:
+                        continue
+                    pair, kind = "|".join(sorted((a, b))), rel.get(o)
+                    has = b in ((persons.get(a) or {}).get("rel") or {}) or a in ((persons.get(b) or {}).get("rel") or {})
+                    if kind and (has and pair in pairs or not has and {a, b} <= main):
+                        for x, y, k in ((a, b, kind), (b, a, REL_BACK.get(kind, kind))):
+                            persons.setdefault(x, {}).setdefault("rel", {})[y] = k
+                        seen.add(pair)
+                    elif has and not kind and pair in pairs:
+                        for x, y in ((a, b), (b, a)):
+                            ((persons.get(x) or {}).get("rel") or {}).pop(y, None)
+            if json.dumps(persons, sort_keys=True) != before:
+                save_persons(persons)
+        if seen - pairs:
+            data["pairs"] += sorted(seen - pairs)
+            CONTACT_SMART.save(data)
+
+
+def contact_mirror_pic(code, pic):
+    pics = load_pics()
+    if (pics.get(code) or {}) != (pic or {}):
+        if pic:
+            pics[code] = pic
+        else:
+            pics.pop(code, None)
+        save_pics(pics)
+
+
+def contact_mirror_group(gid):
+    """Wie contact_mirror für eine Gruppe; Mitglieder sind dort die Codes jener Kontakte, die schon einen haben,
+    dazu Mitglieder, die noch nicht übernommen sind."""
+    g, own = CONTACT_SMART.group(gid), CONTACT_SMART.owners()
+    codes = contact_codes(gid)
+    mine = [(contact_codes(c), c) for c in g["members"]]
+    for code in codes:
+        names = load_rcpt()
+        names[code] = g["name"][:80]
+        save_rcpt(names)
+        old = person_rec(code).get("members") or []
+        keep = [c for c in old if c not in own or own[c] in g["members"]]
+        mem = keep + [cs[0] for cs, _ in mine if cs and not set(cs) & set(keep)]
+        # Gruppen haben keine Immich-Person; E-Mail und übrige Angaben des Codes bleiben unter «Personen» stehen
+        face = {"person": "", "sa": None} if person_rec(code).get("person") else {}
+        update_person(code, contact=gid, group=True, greet=g.get("greet") or None, members=mem or None, **face)
+    for code, r in load_persons().items():  # eine Gruppe ist nie Mitglied einer Gruppe
+        if set(r.get("members") or []) & set(codes):
+            update_person(code, members=[c for c in r["members"] if c not in codes] or None)
+    if codes and contact_code(g.get("code")):
+        contact_mirror_pic(codes[0], g.get("pic"))
+
+
+# ------------------------------------------------------------ Übernahme aus «Personen» (1.0.238)
+# Nach der Übernahme führt der Kontakt. contact_mirror* schreibt ihn nach persons.json, contact_follow trägt Änderungen aus den
+# alten Dialogen zum Kontakt. So lesen beide Ansichten denselben Stand.
+def follow_apply(before):
+    errs, now, owner = [], follow_state(), CONTACT_SMART.owners()
+    for code in [c for c, r in before.items() if r and not now.get(c)]:  # Code gelöscht oder stillgelegt
+        CONTACT_SMART.drop_code(code, known_codes())
+        contact_refresh(owner[code])
+    for code, old in before.items():
+        new = now.get(code)
+        ref = CONTACT_SMART.owners().get(code)
+        if not old or not new or new == old or not ref:
+            continue
+        diff = {k for k in {*old, *new} if (old.get(k) or "") != (new.get(k) or "")}
+        try:
+            follow_one(code, ref, old, new, diff)
+        except (ValueError, contactsmart.Missing) as e:
+            msg = contactimport.Import._why(e) if isinstance(e, contactsmod.ContactError) else str(e)
+            errs.append(f"«{old['name'] or person_name(code)}» ist ein Kontakt: {msg}")
+        contact_refresh(CONTACT_SMART.owners().get(code) or ref)
+    return errs
+
+
+def contact_refresh(ref):
+    if ref in {g["id"] for g in CONTACT_SMART.groups()}:
+        contact_mirror_group(ref)
+    else:
+        contact_mirror(ref)
+
+
+def follow_one(code, ref, old, new, diff):
+    owner, grp = CONTACT_SMART.owners(), ref in {g["id"] for g in CONTACT_SMART.groups()}
+    if bool(new.get("group")) != grp:
+        raise ValueError("Aus einer Gruppe wird keine Person und umgekehrt")
+    main = (CONTACT_SMART.group(ref) if grp else CONTACT_SMART.get(ref)).get("code") == code
+    if grp:
+        g, b = CONTACT_SMART.group(ref), {}
+        if "name" in diff and new["name"]:
+            b["name"] = new["name"]
+        if "greet" in diff:
+            b["greet"] = new.get("greet") or ""
+        if "members" in diff:
+            was, cur = ({owner.get(c) for c in r.get("members") or []} for r in (old, new))
+            add = [owner[c] for c in new.get("members") or [] if owner.get(c)]
+            b["members"] = list(dict.fromkeys([m for m in g["members"] if m in cur or m not in was] + add))
+        CONTACT_SMART.edit_group(ref, b)
+        if "pic" in diff and main:
+            CONTACT_SMART.set_group(ref, pic=new["pic"])
+        return
+    base = {k: new.get(k) or "" for k in diff & set(contactimport.BASE)}
+    if base:
+        rec, who = CONTACT_SMART.person(ref), (AUTH.load() or {}).get("user", "") or "admin"
+        body = {**{k: rec.get(k) for k in contactsmod.FIELDS}, **base}
+        if CONTACT_BOOK.contact(ref):
+            CONTACT_BOOK.edit_contact(ref, body)
+            CONTACT_HUB.changed()
+        else:
+            rec, full = CONTACT_SMART.edit_incomplete(ref, body, who)
+            ref = rec["id"]  # vollständig geworden: neue ID im Adressbuch
+            if full:
+                CONTACT_HUB.changed()
+    if diff & {"name", "first", "last"}:
+        full = contactsmart.full_name(CONTACT_SMART.person(ref))
+        CONTACT_SMART.update(ref, name="" if new["name"] == full else new["name"])
+    if "greet" in diff:
+        CONTACT_SMART.update(ref, greet=new.get("greet"))
+    if "person" in diff:
+        CONTACT_SMART.set_face(ref, new.get("person") or "")
+    if diff & {"person", "sa"}:
+        CONTACT_SMART.update(ref, sa=new.get("sa"))
+    if "pic" in diff and main:
+        CONTACT_SMART.update(ref, pic=new["pic"])
+    if "rel" in diff:
+        a, b = old.get("rel") or {}, new.get("rel") or {}
+        for c in {*a, *b}:
+            o = owner.get(c)
+            if a.get(c) != b.get(c) and o and o != ref and CONTACT_SMART.person(o):
+                CONTACT_SMART.put_rel(ref, o, b.get(c) or "", "|".join(sorted((code, c))))
+
+
+def code_album_counts(codes, persons, links=None):
+    """Geteilte Alben pro Code wie in «Personen»: alte Freigaben und Links mit der Adresse <Code>-…, jedes Album einmal.
+    Ohne Immich zählen nur die alten Freigaben."""
+    links = links or []
+    of, out = {x["slug"]: x["albumId"] for x in links}, {}
+    mine = {}
+    for x in links:
+        mine.setdefault(slug_code(x["slug"], codes), []).append(x["slug"])
+    for code, c in codes.items():
+        off = (persons.get(code) or {}).get("off")
+        slugs = [e["slug"] for e in off.get("links") or [] if e.get("aid")] if off else [sl for _, sl in c["albums"]] + mine.get(code, [])
+        out[code] = len({of.get(sl) or sl for sl in slugs})
+    return out
+
+
+# Was die Prüfliste aus Immich braucht (Links, Namen der Gesichter), kurz behalten: Sie rechnet bei jeder Wahl neu
+IMPORT_KEEP = 600
+_import_immich = {"links": (0, None), "faces": (0, None)}
+_import_locks = {"links": threading.Lock(), "faces": threading.Lock()}
+
+
+def import_immich(kind, fresh=False):
+    """kind links oder faces; None, wenn Immich nicht antwortet (das wird nicht behalten)."""
+    with _import_locks[kind]:
+        at, v = _import_immich[kind]
+        if fresh or v is None or time.time() - at > IMPORT_KEEP:
+            try:
+                v = album_links() if kind == "links" else pgroup_names()
+            except Exception as e:
+                log(f"Übernahme: Links nicht lesbar ({type(e).__name__}), Alben unvollständig gezählt")
+                v = None
+            _import_immich[kind] = (time.time(), v)
+        return v
+
+
+def import_warm():
+    """Links und Gesichter gleichzeitig holen, damit die Prüfliste nicht auf eines nach dem anderen wartet.
+    Die Links kommen beim Öffnen frisch (album_links behält sie selbst 60 s), sonst fehlen eben geteilte Alben."""
+    ts = [threading.Thread(target=import_immich, args=(k, k == "links"), daemon=True) for k in _import_immich]
+    for t in ts:
+        t.start()
+    return ts
+
+
+def contact_import(fresh=False, immich=True, opened=False):
+    """opened: Liste wird geöffnet. fresh: Gesichter neu aus Immich (Übernahme). Die Alben ordnen nur die Codes, dort gilt derselbe Stand wie in der Liste.
+    immich=False: ohne Abfrage, genügt für count()."""
+    persons, names, pics, codes = load_persons(), load_rcpt(), load_pics(), known_codes()
+    links = faces = None
+    if immich:
+        for t in import_warm() if opened else ():
+            t.join()
+        links, faces = import_immich("links"), import_immich("faces", fresh)
+    count = code_album_counts(codes, persons, links)
+    src = {"persons": persons, "names": names, "pics": pics, "pgroups": load_pgroups(), "faces": faces, "split": name_split,
+           "codes": {c: {"label": person_label(c, x, names), "albums": count[c]} for c, x in codes.items()}}
+    return contactimport.Import(CONTACT_SMART, src, REL_KINDS, REL_BACK)
+
+
+def contact_import_count():
+    """Offene Einträge für den Hinweis bei «Kontakte», ohne Immich."""
+    return contact_import(immich=False).count()
+
+
+def contact_import_view(picks, opened=False):
+    """Prüfliste für die Oberfläche: nur, was sie zeigt, dazu Bildadressen und Namen der Smart-Alben."""
+    p = contact_import(opened=opened).plan(picks)
+    show = {"pic": pic_url, "face": lambda v: pic_url({"person": v}), "sa": lambda v: (get_def(v) or {}).get("name") or v}
+    for it in p["items"]:
+        it.pop("parts", None)
+        it["pic"] = pic_url(it.get("pic") or ({"person": it["face"]} if it.get("face") else {}))
+        for f in it["fields"]:
+            f["values"] = [{"by": v["by"], "v": show.get(f["f"], str)(v["v"])} for v in f["values"]]
+    return p
+
+
+def contact_backup():
+    """Sicherung vor der Übernahme: Ordner in DATA_DIR mit allen Dateien, die sie ändert. Antwort: Name des Ordners."""
+    base = name = f"backup-kontakte-{datetime.now():%Y%m%d-%H%M%S}"
+    n = 1
+    while os.path.exists(os.path.join(DATA_DIR, name)):
+        n += 1
+        name = f"{base}-{n}"
+    path = os.path.join(DATA_DIR, name)
+    os.makedirs(path)
+    for f in (PERSON_FILE, RCPT_FILE, PIC_FILE, PGROUP_FILE, CONTACT_SMART.path):
+        if os.path.exists(f):
+            shutil.copy2(f, path)
+    if os.path.isdir(CONTACT_BOOK.root):
+        shutil.copytree(CONTACT_BOOK.root, os.path.join(path, "contacts"))
+    return name
+
+
+def contact_import_apply(picks, who):
+    """Gewählte Einträge übernehmen. Ohne Sicherung keine Übernahme (ein Fehler dort bricht ab)."""
+    if not isinstance(picks, dict) or not picks:
+        raise ValueError("Nichts gewählt")
+    imp = contact_import(fresh=True)  # fragt Immich, darum vor der Sperre
+    with CONTACT_SMART.lock, _person_lock:
+        backup = contact_backup()
+        out = imp.apply(picks, who)
+        CONTACT_SMART.ensure_pages(known_codes())
+        for ref in out.pop("refs"):
+            contact_refresh(ref)
+    if out.pop("book"):
+        CONTACT_HUB.changed()
+    n = sum(out["done"].values())
+    protocol(f"Aus «Personen» übernommen: {n} Einträge, Sicherung {backup}")
+    return {**out, "backup": backup}
+
+
+def contact_share_code(kind, ref):
+    """Erstes Teilen: Code mit Übersicht /s/<Code> anlegen. Hat der Kontakt oder die Gruppe schon einen, gilt der."""
+    with CONTACT_SMART.lock:
+        rec = CONTACT_SMART.group(ref) if kind == "group" else CONTACT_SMART.get(ref)
+        code = contact_code(rec.get("code"))
+        if not code:
+            if kind == "group":
+                code = new_person(name=rec["name"], group=True, code=rec.get("spare") or "")["code"]
+                CONTACT_SMART.set_group(ref, code=code, spare="")
+            else:
+                c = CONTACT_SMART.person(ref)
+                if not c:
+                    raise contactsmart.Missing("Kontakt nicht gefunden")
+                code = new_person(first=c["first"][:40], last=(c.get("last") or "")[:60], code=rec.get("spare") or "")["code"]
+                CONTACT_SMART.update(ref, code=code, spare=None)
+        (contact_mirror_group if kind == "group" else contact_mirror)(ref)
+        if kind != "group":  # Gruppen, in denen der Kontakt ist, kennen seinen Code erst jetzt
+            for g in CONTACT_SMART.groups():
+                if ref in g["members"]:
+                    contact_mirror_group(g["id"])
+    return {"code": code, "overview": ov_url(code)}
+
+
+def contact_access(kind, ref, b):
+    """Zugang ändern: what=overview (Albumübersicht, auch für Gruppen) oder page (persönliche Seite).
+    do=new ersetzt nur die Adresse der Landingpage, geteilte Alben und ihre Links bleiben."""
+    what, new = b.get("what"), b.get("do") == "new"
+    if what == "page" and kind == "contact":
+        page = CONTACT_SMART.get(ref).get("page") or {}
+        CONTACT_SMART.set_page(ref, renew=new, **({} if new else access_fields(b, page)))
+    elif what == "overview":
+        rec = CONTACT_SMART.group(ref) if kind == "group" else CONTACT_SMART.get(ref)
+        code = contact_code(rec.get("code"))
+        ov = dict(person_rec(code).get("ov") or {}) if code else {}
+        f = {"addr": contactsmart.new_code(), "off": None} if new else access_fields(b, ov)
+        code = code or contact_share_code(kind, ref)["code"]  # erst nach der Prüfung anlegen
+        ov = {k: v for k, v in {**ov, **f}.items() if v is not None}
+        update_person(code, ov=ov or None)
+    else:
+        raise ValueError("what: overview oder page")
+    return "neuer Link" if new else "Gültigkeit geändert" if "until" in b else "aktiviert" if b["do"] == "on" else "deaktiviert"
+
+
+def contact_spare(code):
+    """Vorgemerkte Albumübersicht (Kontakt oder Gruppe, noch nichts geteilt): {"name", "pic"}, sonst None."""
+    hit = CONTACT_SMART.spare(code) if NEW_CODE.fullmatch(code or "") else None
+    if not hit:
+        return None
+    if hit[0] == "group":
+        g = CONTACT_SMART.group(hit[1])
+        return {"name": g["name"], "pic": g.get("pic") or {}}
+    name = CONTACT_SMART.name(hit[1])
+    return {"name": name, "pic": CONTACT_SMART.get(hit[1]).get("pic") or {}} if name else None
+
+
+def code_pic(code):
+    return load_pics().get(code) or (contact_spare(code) or {}).get("pic") or {}
+
+
+def contact_unlink_code(code, *extra):
+    """Kontakt oder Gruppe gelöscht: Code, Übersicht und Links bleiben, der Eintrag steht nur noch unter «Personen»."""
+    for c in {code, *extra}:
+        if contact_code(c):
+            update_person(c, contact=None)
+
+
+# Vor Store.forget (schon angemeldet), solange der Code noch beim Kontakt steht; auch bei Löschungen aus anderen Marken
+CONTACT_BOOK.on_delete.insert(0, lambda cid: contact_unlink_code(*contact_codes(cid) or [""]))
+
+
+def contact_pic(b):
+    """Profilbild aus der Anfrage: Titelbild einer Immich-Person oder ein eigenes Foto, beides leer = keines."""
+    if b.get("person"):
+        if check_id(b["person"]) not in known_people():
+            raise ValueError("Unbekannte Immich-Person")
+        return {"person": b["person"]}
+    return {"asset": check_id(b["asset"])} if b.get("asset") else {}
+
+
+def contact_face(cid, pid):
+    """Immich-Gesicht verknüpfen (pid) oder lösen (""). Ohne Bild wird das Titelbild des Gesichts zum Profilbild."""
+    if pid and check_id(pid) not in known_people():
+        raise ValueError("Unbekannte Immich-Person")
+    r = CONTACT_SMART.set_face(cid, pid)
+    if pid and not r.get("pic"):
+        CONTACT_SMART.update(cid, pic={"person": pid})
+
+
+def contact_sa(cid, def_id):
+    """Personen-Smart-Album verknüpfen (höchstens eins) oder lösen (""); wie person_sa."""
+    if def_id:
+        d, face = get_def(def_id), CONTACT_SMART.get(cid).get("face")
+        if not d:
+            raise ValueError("Smart-Album nicht gefunden")
+        if not face:
+            raise ValueError("Zuerst eine Immich-Person verknüpfen")
+        if (d.get("type") or "person") != "person" or face not in (d.get("people") or []):
+            raise ValueError("Nur Smart-Alben vom Typ Person mit dieser Immich-Person")
+    CONTACT_SMART.update(cid, sa=def_id)
+
+
+def contact_views(kind, ref):
+    """Öffnungen für das Blade «Statistik»: pro Tag und Objekt eine Zeile, neueste zuerst. Objekte: Albumübersicht,
+    geteilte Alben und zugewiesene ZIP-Downloads und Upload-Bereiche (Aufrufe ihrer Seite).
+    Die Zeilen aus den Gruppen eines Kontakts tragen «via» und zählen nicht zum Total: Den Link haben alle Mitglieder."""
+    rec = CONTACT_SMART.group(ref) if kind == "group" else CONTACT_SMART.get(ref)
+    if kind != "group" and not CONTACT_SMART.name(ref):
+        raise contactsmart.Missing("Kontakt nicht gefunden")
+    src = [(rec.get("code"), "", ref)]
+    if kind != "group":
+        src += [(g.get("code"), g["name"], g["id"]) for g in CONTACT_SMART.groups() if ref in g["members"]]
+    given = contact_links()
+    codes, stored, persons, links = known_codes(), load_views(), load_persons(), {}
+    for x in api("GET", "/shared-links"):
+        alb = x.get("album") or {}
+        links.setdefault(slug_code(x.get("slug") or "", codes), {})[x["id"]] = (
+            alb.get("id") or x.get("albumId") or x["id"], alb.get("albumName") or "")
+    total, last, since, rows = 0, "", "", {}
+    for code, via, to in src:
+        refs = {x["key"]: (x["kind"], x["id"], x["title"]) for x in given.get(to, [])}
+        if code and code in codes:
+            refs["code:" + code] = ("overview", "", "")
+            for x in ((persons.get(code) or {}).get("off") or {}).get("links") or []:  # deaktiviert: Links ohne Adresse in Immich
+                refs[x["id"]] = ("album", x.get("aid") or x["id"], x.get("title") or "")
+            refs.update({k: ("album", *x) for k, x in (links.get(code) or {}).items()})
+        for key, (obj, oid, title) in refs.items():
+            e = stored.get(key) or {}
+            for d, n in (e.get("days") or {}).items():
+                r = rows.setdefault((d, to, obj, oid), {"date": d, "kind": obj, "title": title, "via": via, "views": 0})
+                r["views"] += n
+            if not via and e:
+                total, last = total + e.get("views", 0), max(last, e.get("last") or "")
+                since = min(x for x in (since, e.get("since") or "9") if x)
+    out = sorted(rows.values(), key=lambda r: (r["via"].casefold(), r["kind"] != "overview", r["title"].casefold()))
+    out.sort(key=lambda r: r["date"], reverse=True)
+    return {"views": total, "last": last, "since": "" if since == "9" else since, "rows": out}
+
+
+def contact_links():
+    """Zugewiesene ZIP-Downloads und Upload-Bereiche {Kontakt- oder Gruppen-ID: [Zeile]}, neueste zuerst."""
+    to, views, out = CONTACT_SMART.load()["to"], load_views(), {}
+    if not to:
+        return out
+    rows = [("zip", "zip", z, zip_url(z), z["status"] == "expired" or zipdl.is_expired(z)) for z in ZIPS.rows()] + \
+           [("upload", "up", u, up_url(u), u["expired"]) for u in UPLOADS.rows()]
+    for kind, pre, r, url, exp in sorted(rows, key=lambda x: x[2].get("created") or "", reverse=True):
+        key = f"{pre}:{r['id']}"
+        if key in to:
+            v = views.get(key) or {}
+            out.setdefault(to[key], []).append({
+                "key": key, "kind": kind, "id": r["id"], "title": r["title"], "url": url, "until": r.get("day") or "",
+                "state": "exp" if exp else "off" if r["off"] else "on", "views": v.get("views", 0), "last": v.get("last", "")})
+    return out
+
+
+def contact_assign(key, title, ref):
+    """ZIP-Download oder Upload-Bereich zuweisen, "" = anonym. Im Protokoll steht kein Name."""
+    CONTACT_SMART.set_to(key, ref)
+    act(f"{'ZIP-Download' if key.startswith('zip:') else 'Upload-Bereich'} «{title}»: "
+        + ("einem Kontakt oder einer Gruppe zugewiesen" if ref else "Zuweisung aufgehoben, wieder anonym"))
+
+
+def contact_smart_view():
+    """Smart-Daten aller Kontakte, unvollständige Kontakte und Gruppen für die Oberfläche."""
+    codes, uses, persons = known_codes(), pgroup_uses(), load_persons()
+    CONTACT_SMART.ensure_pages(codes)
+    v, given, more = CONTACT_SMART.view(), contact_links(), {}
+    for code, ref in CONTACT_SMART.owners().items():  # weitere Codes aus «Personen», ihre Links gelten weiter
+        if code in codes:
+            more.setdefault(ref, []).append(code)
+    for cid in given:  # auch ein Kontakt ohne andere Smart-Daten
+        if CONTACT_SMART.target(cid).get("kind") == "smart":
+            v["contacts"].setdefault(cid, {})
+
+    def overview(r):  # Albumübersicht: Adresse und Zugang, auch solange der Code erst vorgemerkt ist
+        code, spare = r.get("code") if r.get("code") in codes else "", r.pop("spare", "")
+        ov = (persons.get(code) or {}).get("ov") or {}
+        if code or spare:
+            r["ov"] = {"url": ov_url(code or spare, persons), "state": access_state(ov), "until": ov.get("until") or ""}
+    for cid, r in v["contacts"].items():
+        overview(r)
+        r["links"] = given.get(cid, [])
+        page = r.pop("page", None)
+        if page:  # Adresse ohne Schlüssel: Die Seite gibt es noch nicht, bis dahin verlässt er den Server nicht
+            r["pageUrl"] = f"{SHARE_URL}/p/{page['id']}/"
+            r["pg"] = {"url": r["pageUrl"], "state": access_state(page), "until": page.get("until") or ""}
+        r["picUrl"] = pic_url(r.get("pic") or {})
+        if r.get("code") not in codes:
+            r.pop("code", None)
+        r["more"] = [c for c in more.get(cid, []) if c != r.get("code")]
+    for g in v["groups"]:
+        overview(g)
+        g["links"] = given.get(g["id"], [])
+        g["picUrl"], g["uses"] = pic_url(g.get("pic") or {}), uses.get(g["id"], 0)
+        if g.get("code") not in codes:
+            g["code"] = ""
+        g["more"] = [c for c in more.get(g["id"], []) if c != g.get("code")]
+    return dict(v, kinds=REL_KINDS)
 
 
 def contact_wish_urls():
@@ -6034,6 +6694,8 @@ def contact_watch():
     while True:
         try:
             r = CONTACT_BOOK.expire()
+            CONTACT_SMART.sweep()
+            CONTACT_SMART.ensure_pages()
             if r["expired"]:
                 log(f"contacts: {r['expired']} abgelaufen")
                 CONTACT_HUB.changed()
@@ -6565,6 +7227,7 @@ def zip_check(b):
 
 
 def zip_create(b):
+    to = CONTACT_SMART.need_target(b.get("to"))
     content = "preview" if b.get("content") == "preview" else "original"
     items, priv = zip_selection(b)
     try:
@@ -6577,6 +7240,8 @@ def zip_create(b):
     act(f"ZIP-Download «{rec['title']}» erstellt: {rec['count']} Fotos, "
         f"{'Vorschau' if content == 'preview' else 'Originale'}{', ohne Ort' if rec['strip'] else ''}, gültig bis {rec['day']}"
         + (f", {priv} nicht-öffentliche ausgelassen" if priv else ""))
+    if to:
+        contact_assign("zip:" + rec["id"], rec["title"], to)
     return {"zip": rec, "url": zip_url(rec)}
 
 
@@ -6585,14 +7250,19 @@ def zip_url(rec):
 
 
 def zip_list():
-    rows, views = ZIPS.rows(), load_views()
+    rows, views, smart = ZIPS.rows(), load_views(), CONTACT_SMART.load()
     for r in rows:
+        r["to"] = CONTACT_SMART.target(smart["to"].get("zip:" + r["id"]), smart)
         v = views.get("zip:" + r["id"]) or {}  # Aufrufe der Download-Seite (1.0.206, Liste wie Geteilte Links)
         r["url"], r["views"], r["lastView"] = zip_url(r), v.get("views", 0), v.get("last", "")
     return {"zips": rows, "usage": ZIPS.usage(), "today": local_today()}
 
 
 def zip_update(zid, b):
+    if "to" in b:
+        rec = ZIPS.get(zid)
+        contact_assign("zip:" + zid, rec["title"], b["to"])
+        return {"zip": ZIPS.view(rec)}
     if b.get("extend") is not None:
         try:
             days = int(b.get("extend"))
@@ -6614,12 +7284,15 @@ def zip_update(zid, b):
 
 def zip_delete(zid):
     rec = ZIPS.delete(zid)
+    CONTACT_SMART.set_to("zip:" + zid, "")
     act(f"ZIP-Download «{rec['title']}» gelöscht")
     return {"ok": True}
 
 
 def job_zipclean():
-    return ZIPS.cleanup()
+    r = ZIPS.cleanup()
+    CONTACT_SMART.prune_to("zip", {z["id"] for z in ZIPS.rows()})
+    return r
 
 
 def zip_cookie(rec):
@@ -6735,8 +7408,9 @@ def up_folder_map():
 
 
 def up_list():
-    rows, views = UPLOADS.rows(), load_views()
+    rows, views, smart = UPLOADS.rows(), load_views(), CONTACT_SMART.load()
     for r in rows:
+        r["to"] = CONTACT_SMART.target(smart["to"].get("up:" + r["id"]), smart)
         v = views.get("up:" + r["id"]) or {}
         r["url"], r["views"], r["lastView"] = up_url(r), v.get("views", 0), v.get("last", "")
     fm = up_folder_map()
@@ -6745,11 +7419,14 @@ def up_list():
 
 
 def up_create(b):
+    to = CONTACT_SMART.need_target(b.get("to"))
     rec = UPLOADS.create(b.get("title"), b.get("days") or 7, b.get("password") or "", b.get("video", True) is not False,
                          b.get("maxMB") or 200, b.get("maxFiles") or 500, actor(), b.get("types"))
     act(f"Upload-Bereich «{rec['title']}» erstellt: bis {rec['day']}, {'mit' if rec['pw'] else 'ohne'} Passwort, "
         f"{'Fotos und Videos' if rec['video'] else 'nur Fotos'}, max. {rec['maxMB']} MB pro Datei, {rec['maxFiles']} Dateien"
         + (f", nur {', '.join(rec['types'])}" if rec.get("types") else ""))
+    if to:
+        contact_assign("up:" + rec["id"], rec["title"], to)
     return {"upload": UPLOADS.view(rec), "url": up_url(rec)}
 
 
@@ -6757,6 +7434,7 @@ def up_detail(aid):
     d = UPLOADS.detail(aid)
     v = load_views().get("up:" + aid) or {}
     d["url"], d["views"], d["lastView"] = up_url(d), v.get("views", 0), v.get("last", "")
+    d["to"] = CONTACT_SMART.target(CONTACT_SMART.load()["to"].get("up:" + aid))
     d["task"] = up_task_state(aid)
     fm = up_folder_map()
     d["folder"] = fm[0] if fm else ""
@@ -6764,7 +7442,10 @@ def up_detail(aid):
 
 
 def up_update(aid, b):
-    if b.get("extend") is not None:
+    if "to" in b:
+        rec = UPLOADS.get(aid)
+        contact_assign("up:" + aid, rec["title"], b["to"])
+    elif b.get("extend") is not None:
         try:
             days = int(b.get("extend"))
         except (TypeError, ValueError):
@@ -6795,6 +7476,7 @@ def up_delete(aid):
     if up_busy(aid):
         raise ValueError("Übernehmen läuft noch – danach löschen")
     rec = UPLOADS.delete(aid)
+    CONTACT_SMART.set_to("up:" + aid, "")
     act(f"Upload-Bereich «{rec['title']}» ganz gelöscht ({len(rec.get('files') or [])} Dateien)")
     return {"ok": True}
 
@@ -6812,7 +7494,9 @@ def up_remove(aid, b):
 
 
 def job_upclean():
-    return UPLOADS.cleanup()
+    r = UPLOADS.cleanup()
+    CONTACT_SMART.prune_to("up", {u["id"] for u in UPLOADS.rows()})
+    return r
 
 
 # -- Übernehmen
@@ -8429,17 +9113,27 @@ def new_asset_links(asset_ids, codes, without_person=False, opts=None, title="")
         title = (api("GET", f"/assets/{asset_ids[0]}").get("originalFileName") or "Foto") if len(asset_ids) == 1 else f"{len(asset_ids)} Dateien"
     title = str(title)[:120]
     taken = [{"slug": x.get("slug")} for x in api("GET", "/shared-links")]
-    out = []
+    out, made = [], []
     for c in codes + ([""] if without_person else []):
         post = {"type": "INDIVIDUAL", "assetIds": asset_ids, **body, "description": title}
         if c:
             post["slug"] = new_slug(c, title.rsplit(".", 1)[0], taken)
             taken.append({"slug": post["slug"]})
-        out.append({"url": link_ref(post_link(post))["url"], "code": c, "new": True})
+        r = post_link(post)
+        out.append({"url": link_ref(r)["url"], "code": c, "new": True})
+        if c:
+            made.append({**post, "id": r["id"]})
     act(f"Link für einzelne Dateien '{title}' ({len(asset_ids)}) erstellt für "
         + ", ".join(load_rcpt().get(c) or c[:3] + "…" if c else "Allgemein" for c in codes + ([""] if without_person else []))
         + valid_note(body.get("_validFrom", "")))
-    album_links(fresh=True)
+    if made:  # die Dateien sind bei allen Links gleich, darum genügt eine Abfrage
+        try:
+            assets = api("GET", f"/shared-links/{made[0]['id']}").get("assets") or []
+            for x in made:
+                remember_link({**x, "assets": assets})
+        except ImmichError as e:  # die Links bestehen, die Übersicht lädt sie beim nächsten Aufruf
+            log(f"Foto-Link nachtragen: {e}")
+            _links_cache["at"] = 0
     kick_previews()
     return {"links": out, "created": len(out), "existing": 0}
 
@@ -8471,6 +9165,7 @@ def assign_any(link_id, code):
     act(f"Foto-Link '{title}' zugewiesen an '{load_rcpt().get(code) or code[:3] + '…'}'", load_rcpt().get(code) or "")
     return {"url": f"{SHARE_URL}/s/{urllib.parse.quote(slug)}"}
 
+@contact_follow
 def name_recipient(code, name):
     if code not in known_codes():
         raise ValueError("Unbekannte Person")
@@ -8487,8 +9182,9 @@ def name_recipient(code, name):
         act(f"Person '{old}' umbenannt in '{names.get(code) or code[:3] + '…'}'", names.get(code) or "")
 
 
-def new_person(name="", first="", last="", group=False, greet="", email="", into=""):
-    """Neue Person: zufälliger Code mit festem Präfix (NPM leitet das Muster weiter).
+@contact_follow
+def new_person(name="", first="", last="", group=False, greet="", email="", into="", code=""):
+    """Neue Person: zufälliger Code (oder code, beim Kontakt schon vorgemerkt) mit festem Präfix (NPM leitet das Muster weiter).
     Person: Vorname Pflicht, Anzeigename = «Vorname Nachname». Gruppe: Name Pflicht, dazu Anrede.
     into = Code einer Gruppe, der die neue Person gleich beitritt («+ Mitglied»)."""
     name, first, last = str(name or "").strip()[:80], str(first or "").strip()[:40], str(last or "").strip()[:60]
@@ -8511,7 +9207,7 @@ def new_person(name="", first="", last="", group=False, greet="", email="", into
         if not person_rec(into).get("group"):
             raise ValueError("Nur Gruppen haben Mitglieder")
     names = load_rcpt()
-    code = "sa" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(16))
+    code = code or contactsmart.new_code()
     names[code] = name
     save_rcpt(names)
     update_person(code, created=datetime.now().astimezone().isoformat(timespec="seconds"), first=first or None, last=last or None,
@@ -8519,9 +9215,10 @@ def new_person(name="", first="", last="", group=False, greet="", email="", into
     act(f"Neue {'Gruppe' if group else 'Person'} '{name}' angelegt", name)
     if into:
         person_members(into, (person_rec(into).get("members") or []) + [code])
-    return {"code": code, "overview": f"{OVERVIEW_URL}/s/{code}"}
+    return {"code": code, "overview": ov_url(code)}
 
 
+@contact_follow
 def delete_person(code):
     names = load_rcpt()
     if not NEW_CODE.fullmatch(code or "") or code not in names:
@@ -8737,8 +9434,8 @@ def overview_page(code, albums, objs=None, lang="de"):
                      f'<span class="e">{de(m.get("end", ""))}</span><span class="o">{de(m.get("start", ""))}</span></a></li>')
     # Bild der Person (unter «Personen» gewählt) über dem Titel, rechts daneben ihr Name;
     # das Bild kommt über diesen Port, nicht über Immich
-    pic, name = load_pics().get(code, {}), overview_name(code, albums)
-    img = f'<img alt="" src="/s/{urllib.parse.quote(code)}/{PIC_PATH}">' if pic_url(pic) else ""
+    pic, name = code_pic(code), overview_name(code, albums)
+    img = f'<img alt="" src="/s/{urllib.parse.quote(ov_addr(code))}/{PIC_PATH}">' if pic_url(pic) else ""
     me = f'<div class="me">{img}<span>{html.escape(name)}</span></div>' if img or name else ""
     objects = (f'<section id="obs"><h2>Einzelne Dateien ({len(objs)})</h2><ul id="ob">{"".join(object_items(objs, base))}</ul></section>'
                if objs else "")
@@ -8760,7 +9457,7 @@ def overview_og(code, albums, name, files=0):
     desc = f'{n} {"Album" if n == 1 else "Alben"}' + (f' · {files} {"Datei" if files == 1 else "Dateien"}' if files else "")
     return (f'<meta property="og:type" content="website"><meta property="og:title" content="{html.escape(name or "Alben", quote=True)}">'
             f'<meta property="og:description" content="{desc}">'
-            f'<meta property="og:image" content="{html.escape(OVERVIEW_URL, quote=True)}/s/{urllib.parse.quote(code)}/{OG_PATH}">'
+            f'<meta property="og:image" content="{html.escape(OVERVIEW_URL, quote=True)}/s/{urllib.parse.quote(ov_addr(code))}/{OG_PATH}">'
             '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="675">'
             '<meta name="twitter:card" content="summary_large_image">')
 
@@ -8768,7 +9465,7 @@ def overview_og(code, albums, name, files=0):
 def overview_name(code, albums):
     """Name über der Übersicht: eigener Name, sonst die verknüpfte Immich-Person, sonst «Person - X» aus
     dem Albumtitel. Nie Code oder Albumtitel."""
-    name = load_rcpt().get(code, "").strip()
+    name = load_rcpt().get(code, "").strip() or (contact_spare(code) or {}).get("name", "")
     pid = person_rec(code).get("person") or (load_pics().get(code) or {}).get("person")
     if not name and pid:
         try:
@@ -8780,7 +9477,7 @@ def overview_name(code, albums):
 
 def pic_data(code):
     """Bild einer Person für ihre Übersicht (Gesicht der verknüpften Immich-Person oder gewähltes Foto)."""
-    pic = load_pics().get(code) or {}
+    pic = code_pic(code)
     if pic.get("person"):
         return api("GET", f"/people/{check_id(pic['person'])}/thumbnail", raw=True)
     if pic.get("asset"):
@@ -8927,7 +9624,7 @@ class LinkHandler(BaseHTTPRequestHandler):
             # http.server liest die Anfragezeile als Latin-1; Umlaute im Code kommen roh oder als %C3%B6
             raw = urllib.parse.urlparse(self.path).path.encode("latin-1", "replace").decode("utf-8", "replace")
             path = urllib.parse.unquote(raw)
-            parts = [x for x in path.split("/") if x]
+            parts = self.ov_parts([x for x in path.split("/") if x])
             c = code_albums(parts[1]) if len(parts) >= 2 and parts[0] == "s" else None
             if len(parts) == 3 and parts[:2] == ["og", "g"] and parts[2].endswith(".js"):
                 # Auf jeder Immich-Seite /s/<Slug> und /share/<Key> (NPM fügt es ein): gesperrt bis «Gültig ab» ->
@@ -8960,7 +9657,7 @@ class LinkHandler(BaseHTTPRequestHandler):
                 return self.like_route(parts)
             if c and len(parts) >= 2 and len(parts) <= 3:
                 gate = self.ov_gate(parts[1])
-                if gate == "off":
+                if gate == "off" and not (len(parts) == 3 and parts[2] in c["slugs"] and not person_rec(parts[1]).get("off")):  # Album-Links bleiben
                     t, b = "Nicht mehr verfügbar", "<p>Diese Seite ist nicht mehr verfügbar.</p>"
                     return self.hint(403, t, b, "nicht-aktiv") if len(parts) == 2 else self.reply(404, PAGE.format(title=t, body=b))
                 if gate == "pw" and len(parts) == 2:
@@ -9255,10 +9952,21 @@ class LinkHandler(BaseHTTPRequestHandler):
         note_fail(ip)
         return self.reply(401, up_page(rec, auth_lang(self.headers), False, err=True), csp=UP_CSP)
 
+    replaced = False  # Aufruf über eine Adresse, die «Neuer Link» ersetzt hat
+
+    def ov_parts(self, parts):
+        """Adresse der Übersicht in den Code übersetzen, damit alles Weitere nur den Code kennt."""
+        self.replaced = False
+        if len(parts) >= 2 and parts[0] == "s":
+            code, self.replaced = ov_code(parts[1])
+            return ["s", code] + parts[2:]
+        return parts
+
     def ov_gate(self, code):
-        """Übersicht einer Person (1.0.109): "off" = deaktiviert, "pw" = Passwort nötig, "" = frei."""
+        """Übersicht einer Person (1.0.109): "off" = deaktiviert, abgelaufen oder durch «Neuer Link» ersetzt,
+        "pw" = Passwort nötig, "" = frei."""
         rec = person_rec(code)
-        if rec.get("off"):
+        if rec.get("off") or self.replaced or access_state(rec.get("ov") or {}) != "on":
             return "off"
         if rec.get("pw"):
             name, val = ov_cookie(code, rec["pw"])
@@ -9276,7 +9984,7 @@ class LinkHandler(BaseHTTPRequestHandler):
             return self.blocked()
         try:
             raw = urllib.parse.urlparse(self.path).path.encode("latin-1", "replace").decode("utf-8", "replace")
-            parts = [x for x in urllib.parse.unquote(raw).split("/") if x]
+            parts = self.ov_parts([x for x in urllib.parse.unquote(raw).split("/") if x])
             if self.is_like(parts):
                 return self.like_route(parts)
             if len(parts) in (4, 5) and parts[:2] == ["og", "up"]:
@@ -9289,10 +9997,10 @@ class LinkHandler(BaseHTTPRequestHandler):
                 return self.up_login(parts[2], pw)
             if len(parts) == 2 and parts[0] == "s" and code_albums(parts[1]) is not None:
                 rec = person_rec(parts[1])
-                if rec.get("pw") and not rec.get("off"):
+                if rec.get("pw") and self.ov_gate(parts[1]) != "off":
                     if hmac.compare_digest(pw.encode(), rec["pw"].encode()):
                         name, val = ov_cookie(parts[1], rec["pw"])
-                        path = "/s/" + urllib.parse.quote(parts[1])
+                        path = "/s/" + urllib.parse.quote(ov_addr(parts[1]))
                         self.send_response(303)
                         self.send_header("Location", path)
                         self.send_header("Set-Cookie", f"{name}={val}; Path={path}; Max-Age={30 * 86400}; HttpOnly; SameSite=Lax"
@@ -9320,7 +10028,7 @@ FAMILY_SETTINGS = FAMILY.settings or family.FamilySettings.from_env(log)  # fami
 FAMILY_LOGIN = family.FamilyLogin.from_env()
 # Anmeldesperre der Familie (Entscheid 33, docs/family-lockout.md in Mosaik): /family-state/login-fails.json
 auth.use_lockout(family.FamilyLockout.from_env(log))
-STATIC_JS = ("/i18n.js", "/texts.en.js", "/profile.js", "/hp-umami.js", "/hp-jobs.js")  # hp-umami.js: Umami-Baustein (Verwaltung)
+STATIC_JS = ("/i18n.js", "/texts.en.js", "/profile.js", "/hp-umami.js", "/hp-jobs.js", "/contacts-ui.js")  # hp-umami.js: Umami-Baustein (Verwaltung)
 # Umami-Board: Skript und Stil inline in board.html, deshalb Hash statt 'unsafe-inline'; Bilder nur vom eigenen Server
 BOARD_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
              "frame-ancestors 'none'; script-src {}")
@@ -9915,6 +10623,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.kiosks_api(method, parts)
             if parts[:2] == ["api", "contacts"]:
                 return self.contacts_api(method, path, q)
+            if parts[:2] == ["api", "contact-smart"]:
+                return self.contact_smart_api(method, parts[2:])
+            if parts[:2] == ["api", "contact-groups"]:
+                return self.contact_groups_api(method, parts[2:])
+            if parts[:2] == ["api", "contact-import"] and len(parts) == 2:
+                return self.contact_import_api(method, q)
             if method == "GET" and path == "/api/settings":
                 return self.send(200, settings_state())
             if method == "POST" and path == "/api/settings":
@@ -10442,6 +11156,9 @@ class Handler(BaseHTTPRequestHandler):
             CONTACT_SYNC.fetch(caller)  # «zuletzt abgeholt»
         if method == "PUT" and st == 200 and data.get("result") in ("ok", "older"):
             CONTACT_HUB.changed()  # older: der Absender hat einen alten Stand und holt nach dem Hinweis ab
+            if "/contacts/" in path:
+                CONTACT_SMART.ensure_pages()
+                contact_mirror(path.rstrip("/").rsplit("/", 1)[-1])
         return self.send(st, data)
 
     def contacts_api(self, method, path, q):
@@ -10465,7 +11182,10 @@ class Handler(BaseHTTPRequestHandler):
         known = CONTACT_BOOK.contact(cid) if cid and contactsmod.ID.match(cid) else None  # Name vor dem Löschen merken
         st, data = contactsmod.handle_admin(CONTACT_BOOK, method, sub, q, body, who=who)
         if method != "GET" and 200 <= st < 300:
+            CONTACT_SMART.ensure_pages()
             CONTACT_HUB.changed()
+            if known and method == "PUT" and len(parts) == 1:
+                contact_mirror(cid)
             what = {"POST": "angelegt", "PUT": "geändert", "DELETE": "gelöscht"}.get(method, "geändert")
             if parts[:1] == ["requests"]:
                 what = "Anfrage freigegeben" if (body or {}).get("ok") else "Anfrage abgelehnt"
@@ -10477,6 +11197,133 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(data, dict) and "items" in data and not sub.strip("/"):
             data["sync"] = {"hub": True, "brands": CONTACT_HUB.brands()}  # Drehscheibe: kein eigener Abgleich
         return self.send(st, data)
+
+    def contact_smart_api(self, method, sub):
+        """Smart-Daten der Kontakte (nur Smart-Album): GET alles; POST incomplete, PUT/DELETE incomplete/<id>;
+        POST <id>/face|rel|pic|sa|greet|name|share|access; GET <id>/views."""
+        ok, b = self.contact_body(method)
+        if not ok:
+            return
+        b, who = b if isinstance(b, dict) else {}, (AUTH.load() or {}).get("user", "") or "admin"
+        try:
+            if not sub:
+                return self.send(200, contact_smart_view()) if method == "GET" else self.send(405, {"error": "method"})
+            if sub[0] == "incomplete" and len(sub) <= 2:
+                if (method, len(sub)) not in (("POST", 1), ("PUT", 2), ("DELETE", 2)):
+                    return self.send(405, {"error": "method"})
+                if method == "DELETE":
+                    name, codes = CONTACT_SMART.name(sub[1]), contact_codes(sub[1])
+                    CONTACT_SMART.delete_incomplete(sub[1])
+                    contact_unlink_code(*codes or [""])
+                    act(f"Kontakte: {name} gelöscht")
+                    return self.send(200, {"ok": True})
+                rec, full = CONTACT_SMART.add_incomplete(b, who) if method == "POST" else \
+                    CONTACT_SMART.edit_incomplete(sub[1], b, who)
+                if full:  # jetzt im Adressbuch: alle Marken erfahren es
+                    CONTACT_HUB.changed()
+                CONTACT_SMART.ensure_pages(known_codes())
+                contact_mirror(rec["id"])
+                act(f"Kontakte: {CONTACT_SMART.name(rec['id'])} {'angelegt' if method == 'POST' else 'vervollständigt' if full else 'geändert'}")
+                return self.send(201 if method == "POST" else 200, {"item": rec, "complete": full})
+            if method == "GET" and len(sub) == 2 and sub[1] == "views":
+                return self.send(200, contact_views("contact", sub[0]))
+            if len(sub) != 2 or method != "POST":
+                return self.send(405 if len(sub) <= 2 else 404, {"error": "method" if len(sub) <= 2 else "nicht gefunden"})
+            cid, what = sub
+            name = CONTACT_SMART.name(cid)
+            if not name:
+                raise contactsmart.Missing("Kontakt nicht gefunden")
+            if what == "share":
+                return self.send(200, contact_share_code("contact", cid))
+            if what == "access":
+                label = {"overview": "Albumübersicht", "page": "Persönliche Seite"}.get(b.get("what"), "")
+                act(f"Kontakte: {name}, {label}: {contact_access('contact', cid, b)}")
+                return self.send(200, {"ok": True})
+            if what == "face":
+                contact_face(cid, b.get("person") or "")
+                msg = "mit Immich-Person verknüpft" if b.get("person") else "Verknüpfung mit der Immich-Person gelöst"
+            elif what == "rel":
+                CONTACT_SMART.set_rel(cid, b.get("rel"))
+                msg = "Beziehungen geändert"
+            elif what == "pic":
+                CONTACT_SMART.update(cid, pic=contact_pic(b))
+                msg = "Bild geändert"
+            elif what == "sa":
+                contact_sa(cid, b.get("def") or "")
+                msg = "Smart-Album verknüpft" if b.get("def") else "Smart-Album gelöst"
+            elif what == "greet":
+                CONTACT_SMART.update(cid, greet=" ".join(str(b.get("greet") or "").split())[:contactsmart.GREET_LEN])
+                msg = "Anrede geändert"
+            elif what == "name":
+                CONTACT_SMART.update(cid, name=" ".join(str(b.get("name") or "").split())[:contactsmart.SHOW_NAME_LEN])
+                msg = "Anzeigename geändert"
+            else:
+                return self.send(404, {"error": "nicht gefunden"})
+            contact_mirror(cid)
+            act(f"Kontakte: {name} {msg}")
+            return self.send(200, {"ok": True})
+        except contactsmod.ContactError as e:
+            return self.send(e.status, e.json())
+        except contactsmart.Missing as e:
+            return self.send(404, {"error": str(e)})
+
+    def contact_import_api(self, method, q):
+        """Übernahme aus «Personen»: GET ?count=1 nur die Anzahl, GET Prüfliste, POST {picks} rechnet sie mit den Wahlen neu, POST {picks, apply: true} übernimmt."""
+        if method == "GET":
+            if q.get("count"):
+                n = contact_import_count()
+                if n:
+                    import_warm()  # läuft im Hintergrund weiter, bis jemand die Liste öffnet
+                return self.send(200, {"open": n})
+            return self.send(200, contact_import_view({}, opened=True))
+        ok, b = self.contact_body(method)
+        if not ok:
+            return
+        b = b if isinstance(b, dict) else {}
+        if method != "POST":
+            return self.send(405, {"error": "method"})
+        if b.get("apply") is True:
+            return self.send(200, contact_import_apply(b.get("picks"), (AUTH.load() or {}).get("user", "") or "admin"))
+        return self.send(200, contact_import_view(b.get("picks")))
+
+    def contact_groups_api(self, method, sub):
+        """Gruppen aus Kontakten: POST neu, PUT/DELETE <id>, POST <id>/share|pic|access, GET <id>/views. Gelesen mit GET /api/contact-smart."""
+        ok, b = self.contact_body(method)
+        if not ok:
+            return
+        b = b if isinstance(b, dict) else {}
+        try:
+            if method == "POST" and not sub:
+                g = CONTACT_SMART.add_group(b)
+                protocol(f"Gruppe «{g['name']}» angelegt")
+                return self.send(201, g)
+            if method == "PUT" and len(sub) == 1:
+                g = CONTACT_SMART.edit_group(sub[0], b)
+                contact_mirror_group(g["id"])
+                return self.send(200, g)
+            if method == "DELETE" and len(sub) == 1:
+                codes = contact_codes(sub[0])
+                g = CONTACT_SMART.delete_group(sub[0])
+                contact_unlink_code(*codes or [""])
+                with _pgroup_lock:  # übernommene Personen-Gruppe: sonst käme die alte zurück
+                    if g["id"] in {x["id"] for x in load_pgroups()}:
+                        save_pgroups([x for x in load_pgroups() if x["id"] != g["id"]])
+                protocol(f"Gruppe «{g['name']}» gelöscht")
+                return self.send(200, {"ok": True})
+            if method == "GET" and len(sub) == 2 and sub[1] == "views":
+                return self.send(200, contact_views("group", sub[0]))
+            if method == "POST" and len(sub) == 2 and sub[1] == "share":
+                return self.send(200, contact_share_code("group", sub[0]))
+            if method == "POST" and len(sub) == 2 and sub[1] == "access":
+                protocol(f"Gruppe «{CONTACT_SMART.group(sub[0])['name']}», Albumübersicht: {contact_access('group', sub[0], b)}")
+                return self.send(200, {"ok": True})
+            if method == "POST" and len(sub) == 2 and sub[1] == "pic":
+                CONTACT_SMART.set_group(sub[0], pic=contact_pic(b))
+                contact_mirror_group(sub[0])
+                return self.send(200, {"ok": True})
+            return self.send(405, {"error": "method"})
+        except contactsmart.Missing as e:
+            return self.send(404, {"error": str(e)})
 
     def contact_sync(self, method, sub):
         """Einstellung «Kontaktverwaltung synchronisieren». GET hub: Marken mit Schalter, interner Adresse und

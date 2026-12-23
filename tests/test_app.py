@@ -989,7 +989,8 @@ try:
           and '<dt></dt><dd><div class="err box kvBox">' in ui and "abLink('Immich Album',IMMICH+'/albums/'+encodeURIComponent(id))" in ui)
     check("Smart-Album-Panel: «>» bei Fotos öffnet Panel mit den Fotos (1.0.107); Person «+ Teilen» öffnet «Teilen mit…» mit der Person vorgewählt",
           "onclick=\"abPhotos('${d.id}')\">&gt;</button>" in ui and "afOpen(AB,'fotos',fotosT(d.name)" in ui and "/api/album-photos?id=" in ui
-          and "onclick=\"nlFix(${codes},['${esc(a.id)}'],RB.level('pshare')+1)\">+ Teilen</button>" in ui and "rcSDl" not in ui)
+          and "onclick=\"nlFix(${codes},['${esc(a.id)}'],RC.p6B.level('pshare')+1,RC.p6B)\">+ Teilen</button>" in ui
+          and "function rcShOpen(codes,lv,B=RB){" in ui and "RC.p6B=B;" in ui and "rcSDl" not in ui)
     check("Bearbeiten nur Metadaten, Formel-Editor eigenes Panel mit Vorschau, Schalter, Eigentümer, Titel zweizeilig (1.0.108)",
           "formPanel(AB,'formel','Selektions-Editor','feForm'" in ui and "function photoPanel(B,key,title,level,fetch,tag,acts,pick,head)" in ui
           and "photoPanel(AB,'vorschau'" in ui and 'id="fEnabled" type="checkbox" class="sw" role="switch"' in ui
@@ -998,7 +999,9 @@ try:
           and ui.index('id="cover"') < ui.index('id="fType"') < ui.index('id="fMode"') < ui.index('id="ruleSum"') < ui.index('id="ruleEd"'))
     check("Smart-Album-Panel: Kübel pro Person, «Teilen mit…» unten links (1.0.106)",
           "abDelBtn(d,l,i)" in ui and "async function abUnshare(" in ui and "onclick=\"abShareOpen('${d.albumId}')\">Smart-Album teilen mit…" in ui
-          and "function nlOpen(id,B=SB,o={})" in ui and "formClose(NL.B,'nl')" in ui)
+          and "function nlOpen(id,B=SB,o={})" in ui and "formClose(NL.B,'nl')" in ui and 'id="nlBtn"' not in ui and "ok:['Fertig','act(nlGo)','nlFin']" in ui)
+    check("Teilen ohne Antwort (504): Album und Auswahl laden neu (1.0.241)",
+          "async function nlLost(need,old,more)" in ui and ui.count("await nlLost(") == 2 and "await nwLost(t)" in ui)
     check("Smart-Alben-Liste: Haken und Aktionsleiste mit «Smart-Album löschen» (1.0.106)",
           'id="dAll"' in ui and 'id="dBar"' in ui and "['del','Smart-Album löschen']" in ui and "async function dBulk(" in ui)
     check("Oberfläche: keine Funktion doppelt definiert", len(fns) == len(set(fns)),
@@ -1649,8 +1652,8 @@ try:
     check("Album-Detail: Eckdaten als Liste, Links einzeilig mit Kopieren, keine PhotoPrism-Reste (1.0.88, 1.0.139)",
           'dl class="abKv"' in _src and 'class="abPerson"' in _src and "PhotoPrism" not in _src
           and 'title="Ältere Freigabe, ohne Datum">älter' in _src)  # Personen (1.0.119): Erstellt-Datum fehlt bei älteren Codes
-    check("Teilen mit: nlOpen gibt «Link erstellen» wieder frei, Panel mobil ohne Seitwärts-Verschieben (1.0.124)",
-          "NL.fix=null;$('nlBtn').disabled=false;" in _src and "z-index:50;overflow-x:hidden" in _src)
+    check("Teilen mit: nlOpen setzt den Hauptknopf zurück, Panel mobil ohne Seitwärts-Verschieben (1.0.124)",
+          "NL.fix=null;NL.done=false;" in _src and "z-index:50;overflow-x:hidden" in _src)
     check("Panel lässt sich schliessen, auch Alben, Shared Links und Album Creator (1.0.87)",
           "#viewPanel[hidden]{display:none!important}" in _src)
     # Jobs (1.0.89): Register, Takt, Laufprotokoll, ntfy
@@ -1862,8 +1865,8 @@ try:
           and "const saBadge=" in _src and "shByP" not in _src and "doShare" not in _src and "Nach Person" not in _src
           and "saToggle" not in _src and "Nach Album" not in _src)
     check("Personen: «Album teilen…» öffnet Panel «Album wählen» mit allen Alben, Schritte Person – Bild – Alben teilen (1.0.95)",
-          "RB.open('pshare','Album wählen: '+ps.map(p=>p.label).join(', ')" in _src and "function rcShRender()" in _src
-          and "grp('Smart-Album dieser Person')" in _src and "if(SHAFTER)await shAfterSave(sid||r.id)" in _src
+          "B.open('pshare','Album wählen: '+ps.map(p=>p.label).join(', ')" in _src and "function rcShRender()" in _src
+          and "grp('Smart-Album dieser Person')" in _src and "if(SHAFTER)await shAfterSave(sid||r.id,bk)" in _src
           and "Smart-Album mit ihren Fotos" not in _src and "onclick=\"shGo(" not in _src.split("const rcActs=")[1][:200]
           and '"aid": x.get("albumId", "")' in _py and 'for q in ("", "?shared=true"):' in _py)
     check("Andere Dienste: Name und Claim statt «Neues …», eigener Dienst «Du bist hier» rechts (Entscheid 41, 1.0.92)",
