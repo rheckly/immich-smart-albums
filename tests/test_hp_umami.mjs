@@ -1,13 +1,15 @@
 // Tests für app/hp-umami.js (node --test tests/test_hp_umami.mjs). Byte-gleiche Kopien in allen Marken.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, '..', 'app', 'hp-umami.js'), 'utf8');
+// Marken: ../app/hp-umami.js, Markenvorlage (bausteine): ../src/hp-umami.js
+const file = ['app', 'src'].map(d => join(here, '..', d, 'hp-umami.js')).find(f => existsSync(f));
+const src = readFileSync(file, 'utf8');
 
 function load(dataset) {
   const sent = [];
@@ -83,9 +85,9 @@ test('Ungültige Marke oder ungültiger Pfad werfen', () => {
 
 test('Pfad-Tabelle', () => {
   const { validPath } = load().win.hpUmami;
-  for (const p of ['/app/', '/app/personen', '/kiosk/', '/kiosk/fotos', '/link/', '/link/hinweis', '/link/kiosk', '/galerie/', '/galerie/foto'])
+  for (const p of ['/app/', '/app/personen', '/kiosk/', '/kiosk/fotos', '/link/', '/link/hinweis', '/link/kiosk', '/link/zip', '/link/upload', '/link/personal-site', '/link/album-overview', '/galerie/', '/galerie/foto'])
     assert.ok(validPath(p), p);
-  for (const p of ['/', '/link', '/link/abc', '/link/puzzle/', '/link/kiosk/', '/s/', '/galerie/x', '/app/a/b', '/kiosk/A'])
+  for (const p of ['/', '/link', '/link/abc', '/link/puzzle/', '/link/kiosk/', '/link/personal-site/', '/link/homepage', '/link/uebersicht', '/link/home', '/p/', '/s/', '/galerie/x', '/app/a/b', '/kiosk/A'])
     assert.ok(!validPath(p), p);
 });
 
@@ -146,4 +148,26 @@ test('hp.page und hp.track rufen umami.track, Unerlaubtes nicht', () => {
   assert.equal(win.hp.track('Like', { titel: 'x' }), false);
   assert.equal(JSON.stringify(sent), JSON.stringify([[], ['Geteilt', { quelle: 'app', art: 'link' }]]));
   assert.equal(win.hp.path(), '/app/reels');
+});
+
+test('Persönliche Homepage und Albumübersicht: eigener Pfad, nie ID, Code, Schlüssel, Name oder Referrer', () => {
+  const { hpUmami } = load().win;
+  const cases = [
+    ['/link/personal-site', 'https://smart.example.org/p/c7f3a9e2b1d4/#k9QxZ2mT7vLw4RsYbN8pE3?lang=de',
+      '/link/smart-album/personal-site', ['c7f3a9e2b1d4', 'k9QxZ2mT7vLw4RsYbN8pE3', '/p/', '#']],
+    ['/link/album-overview', 'https://immich.example.org/s/sa1234567890abcdef#x',
+      '/link/smart-album/album-overview', ['sa1234567890abcdef', '/s/', '#']],
+  ];
+  for (const [path, url, shown, bad] of cases) {
+    const hp = hpUmami.create({ brand: 'smart-album', path });
+    const p = hp.send('event', view(url, { title: 'Persönliche Homepage · Anna Muster', referrer: 'https://mail.example.org/?to=anna' }));
+    assert.equal(p.url, 'https://' + url.split('/')[2] + shown);
+    assert.equal(p.title, '');
+    assert.equal(p.referrer, '');
+    assert.equal(p.data, undefined);
+    const s = JSON.stringify(p);
+    for (const b of [...bad, 'Anna', 'Muster', 'mail.example.org', 'geheim', 'family']) assert.ok(!s.replace(shown, '').includes(b), path + ': ' + b);
+    // Ereignis mit Kontaktdaten wird verworfen
+    assert.equal(hp.send('event', view(url, { name: 'Like', data: { kontakt: 'c7f3a9e2b1d4' } })), false);
+  }
 });

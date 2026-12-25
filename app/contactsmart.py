@@ -3,12 +3,14 @@
 Datei contact_smart.json in DATA_DIR:
   contacts    {Kontakt-ID: {name, face, greet, rel {Kontakt-ID: Art}, pic {person|asset}, sa, code, page}}
               name: freiwilliger Anzeigename, fehlt er, gilt «Vorname Nachname»
-              page {id, key, key_hash, created}: persönliche Seite /p/<id>/#<key>, wie in Fold-Image. Der Schlüssel steht nur
+              page {id, key, key_hash, created}: persönliche Homepage /p/<id>/#<key>. Dazu off, until, info (Hinweise gelesen),
+              mails (Zeiten der letzten Mails), revoke {before, open [Marke]} (Widerruf noch nicht bestätigt). Der Schlüssel steht nur
               hier: nie in Antworten, Export, Abgleich oder Log (view gibt ihn nicht heraus)
   incomplete  {Kontakt-ID: {id, first, last, email, phone, lang, note, birth, created, updated}}
               Kontakte ohne E-Mail oder Nachname. Mit beidem werden sie ein Kontakt im Adressbuch (complete).
   groups      [{id "pg_…", name, greet, pic, members [Kontakt-ID], rule, code}]
               rule: {op, items} aus Mitgliedern ({"contact": id}). Das Gesicht kommt beim Lesen vom Kontakt.
+              auto "all" (1.0.252): «Alle Kontakte». members ist in der Datei leer und wird beim Lesen berechnet.
   to          {"zip:<id>"|"up:<id>": Kontakt- oder Gruppen-ID}: ZIP-Downloads und Upload-Bereiche, die jemandem zugewiesen
               sind. Fehlt der Eintrag, ist der Link anonym. Er steht hier und nicht beim Link: Dessen Seite weiss nichts davon.
   codes       {Code aus «Personen»: Kontakt- oder Gruppen-ID, "" = bewusst so gelassen} (1.0.238): Zuordnung der Übernahme.
@@ -21,12 +23,14 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 
 import contacts as contactsmod
 
 FIELDS = ("first", "last", "email", "phone", "lang", "note", "birth")
 RULE_DEPTH, RULE_ITEMS, GREET_LEN, GROUP_NAME_LEN, SHOW_NAME_LEN = 3, 500, 80, 80, 80
+ALL_NAME = "Alle Kontakte"
 
 
 class Missing(ValueError):
@@ -104,24 +108,38 @@ class Store:
     def __init__(self, path, book, rel_kinds, rel_back):
         self.path, self.book, self.kinds, self.back = path, book, rel_kinds, rel_back
         self.lock = book.lock
+        self._file = threading.Lock()  # nur ums Lesen und Ersetzen der Datei: Windows verweigert sonst eines von beiden
         book.on_delete.append(self.forget)
 
     # ---------- Datei ----------
     def load(self):
         data = {}
-        if os.path.exists(self.path):
-            with open(self.path, encoding="utf-8") as f:
-                data = json.load(f)
-        return {"contacts": data.get("contacts") or {}, "incomplete": data.get("incomplete") or {},
+        with self._file:
+            if os.path.exists(self.path):
+                with open(self.path, encoding="utf-8") as f:
+                    data = json.load(f)
+        data = {"contacts": data.get("contacts") or {}, "incomplete": data.get("incomplete") or {},
                 "groups": data.get("groups") or [], "to": data.get("to") or {}, "codes": data.get("codes") or {},
                 "pairs": data.get("pairs") or []}
+        for g in data["groups"]:
+            if g.get("auto"):
+                g["members"] = self.everyone(data)
+        return data
+
+    def everyone(self, data):
+        """Mitglieder von «Alle Kontakte»: vollständige und unvollständige Kontakte. Wer gesperrt ist, nur angefragt hat oder
+        abgelehnt wurde, gehört nicht dazu."""
+        return [c["id"] for c in list(self.book.data["contacts"].values()) if not c.get("deleted")
+                and (c.get("state") or {}).get("v") not in ("open", "rejected") and not self.book.blocked(c["id"])] + list(data["incomplete"])
 
     def save(self, data):
         data["contacts"] = {k: v for k, v in data["contacts"].items() if v}
+        out = dict(data, groups=[dict(g, members=[]) if g.get("auto") else g for g in data["groups"]])
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8", newline="") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+            json.dump(out, f, ensure_ascii=False, indent=2)
+        with self._file:
+            os.replace(tmp, self.path)
 
     # ---------- Kontakte ----------
     def person(self, cid, data=None):
@@ -168,7 +186,7 @@ class Store:
             if cid in ok:
                 out[cid] = dict(r, rel={k: v for k, v in (r.get("rel") or {}).items() if k in ok})
                 if r.get("page"):  # ohne Schlüssel und Hash
-                    out[cid]["page"] = {k: r["page"][k] for k in ("id", "created", "off", "until") if k in r["page"]}
+                    out[cid]["page"] = {k: r["page"][k] for k in ("id", "created", "off", "until", "revoke") if k in r["page"]}
         return {"contacts": out, "incomplete": sorted(data["incomplete"].values(), key=lambda c: full_name(c).lower()),
                 "groups": [dict(g, members=[c for c in g["members"] if c in ok]) for g in self.groups(data)]}
 
@@ -207,15 +225,29 @@ class Store:
             page = (data["contacts"].get(cid) or {}).get("page")
             if not page:
                 raise Missing("Kontakt nicht gefunden")
-            if renew:
+            if renew:  # der Mailzähler bleibt, sonst hebt «Link erneuern» die Grenze auf
                 used = {r["page"]["id"] for r in data["contacts"].values() if r.get("page")}
-                page = data["contacts"][cid]["page"] = dict(new_page(used), **{k: page[k] for k in ("until",) if k in page})
+                page = data["contacts"][cid]["page"] = dict(new_page(used), **{k: page[k] for k in ("until", "info", "mails") if k in page})
             for k, v in fields.items():
                 if v is None:
                     page.pop(k, None)
                 else:
                     page[k] = v
             self.save(data)
+            return dict(page)
+
+    def by_page(self, link_id):
+        """(Kontakt-ID, Seitendaten mit Schlüssel) zur Link-ID, sonst (None, None). Nur für den Server, nie ausgeben."""
+        data = self.load()
+        for cid, r in data["contacts"].items():
+            if link_id and (r.get("page") or {}).get("id") == link_id and self.person(cid, data):
+                return cid, dict(r["page"])
+        return None, None
+
+    def pages(self):
+        """{Kontakt-ID: Seitendaten} aller vorhandenen Kontakte. Nur für den Server."""
+        data = self.load()
+        return {c: dict(r["page"]) for c, r in data["contacts"].items() if r.get("page") and self.person(c, data)}
 
     def set_face(self, cid, face):
         """Immich-Gesicht setzen oder lösen (""). Ein Gesicht gehört höchstens zu einem Kontakt.
@@ -381,6 +413,17 @@ class Store:
             self.save(data)
             return g
 
+    def ensure_all(self):
+        """Die Gruppe «Alle Kontakte» gibt es, sobald es einen Kontakt gibt, und nur einmal. Ihr Link gilt für alle, auch für
+        künftige Kontakte. Name, Anrede und Bild sind frei, Mitglieder und Löschen nicht."""
+        with self.lock:
+            data = self.load()
+            if any(g.get("auto") for g in data["groups"]) or not self.everyone(data):
+                return
+            data["groups"].append({"id": "pg_" + secrets.token_hex(4), "name": ALL_NAME, "greet": "", "pic": {}, "members": [],
+                                   "rule": {"op": "and", "items": []}, "code": "", "auto": "all"})
+            self.save(data)
+
     def edit_group(self, gid, body):
         with self.lock:
             data = self.load()
@@ -390,6 +433,8 @@ class Store:
             return g
 
     def _edit(self, g, body, data):
+        if g.get("auto") and ("members" in body or "rule" in body):
+            raise ValueError(f"«{g['name']}» führt die Mitglieder von selbst")
         if "name" in body and body["name"] != g["name"]:  # ein übernommener Name darf länger sein
             g["name"] = self._group_name(body["name"])
         if "greet" in body:
@@ -416,10 +461,33 @@ class Store:
         with self.lock:
             data = self.load()
             g = self.group(gid, data)
+            if g.get("auto"):
+                raise ValueError(f"«{g['name']}» lässt sich nicht löschen")
             data["groups"] = [x for x in data["groups"] if x["id"] != gid]
             data["to"] = {k: v for k, v in data["to"].items() if v != gid}
             data["codes"] = {k: "" if v == gid else v for k, v in {**data["codes"], **({g["code"]: gid} if g.get("code") else {})}.items()}
             self.save(data)
+            return g
+
+    def to_group(self, cid):
+        """Neue Personengruppe aus einem Kontakt: Name, Anrede, Bild, alle Codes, die vorgemerkte Übersicht und zugewiesene Links
+        ziehen um. Gesicht, Smart-Album, Beziehungen, Mitgliedschaften und persönliche Seite fallen weg, die Gruppe hat noch keine
+        Mitglieder. Einen vollständigen Kontakt löscht danach der Aufrufer im Adressbuch."""
+        with self.lock:
+            data = self.load()
+            self.need(cid, data)
+            r = data["contacts"].get(cid) or {}
+            g = {"id": "pg_" + secrets.token_hex(4), "name": self._group_name(self.name(cid, data)[:GROUP_NAME_LEN]),
+                 "greet": r.get("greet") or "", "pic": r.get("pic") or {}, "members": [], "rule": {"op": "and", "items": []},
+                 "code": r.get("code") or "", **({"spare": r["spare"]} if r.get("spare") else {})}
+            data["groups"].append(g)
+            for m in ("to", "codes"):
+                data[m] = {k: g["id"] if v == cid else v for k, v in data[m].items()}
+            if g["code"]:
+                data["codes"][g["code"]] = g["id"]
+            data["contacts"].pop(cid, None)  # der Code gehört jetzt der Gruppe, forget darf ihn nicht mehr freigeben
+            self.save(data)
+            self.forget(cid)
             return g
 
     # ---------- Übernahme aus «Personen» ----------
@@ -532,4 +600,4 @@ class Store:
         face = {c: r["face"] for c, r in data["contacts"].items() if r.get("face")}
         return [{"id": g["id"], "label": g["name"],
                  "rule": map_rule(g["rule"], lambda c: {"person": face[c]} if c in face else None)}
-                for g in data["groups"]]
+                for g in data["groups"] if not g.get("auto")]

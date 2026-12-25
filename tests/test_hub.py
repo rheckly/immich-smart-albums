@@ -278,6 +278,15 @@ class PromoTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.k.update(b["id"], {"promo": "ja"})
 
+    def test_share_url_and_key(self):
+        a, key = self.k.create("Fest", "collage", "http://10.0.0.20:8123", public="https://c.example.org", share="https://s.example.org:8443/")
+        self.assertEqual(a["shareUrl"], "https://s.example.org:8443")
+        self.k.update(a["id"], {"shareUrl": ""})
+        self.assertEqual(self.k.public()[0]["shareUrl"], "")
+        self.assertEqual(self.k.by_key(key)["id"], a["id"])
+        for bad in ("", "hk_falsch", key + "x", None):
+            self.assertIsNone(self.k.by_key(bad))
+
 
 class StreakTest(unittest.TestCase):
     """1.0.170: Marken-Quellen im Jobs-Kasten erst ab derselben Schwelle wie Kioske «nicht erreichbar» (Entscheid ME)."""

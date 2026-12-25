@@ -1,4 +1,4 @@
-"""contacts.py 1.0.5 (api 1) – Adressbuch und Anfragen mit Abgleich über eine Drehscheibe, Partner von contact_request.py und hp-contacts.js.
+"""contacts.py 1.0.8 (api 1) – Adressbuch und Anfragen mit Abgleich über eine Drehscheibe, Partner von contact_request.py und hp-contacts.js.
 
 Gemeinsamer Baustein (Entscheid 207). Quelle: immich-tools-template/bausteine/src/, Änderungen nur über «Marken Entwicklungen».
 
@@ -18,14 +18,19 @@ Mit einem eigenen Schlüssel (CONTACTS_KEY) kommt die Marke aus dem Schlüssel (
 Nie kommt sie aus dem Body. Was ein Absender (caller) ändert, muss sein
 by bzw. updated_by tragen; disabled_brands.<marke> setzt nur die Marke selbst (oder der Admin der Drehscheibe lokal),
 done/error nur die Marke der Anfrage. Sonst «forbidden» (403), und nichts wird übernommen. Ins Log kommt dann
-«contacts: 403 <caller> <kind> <id> <reason>» (reason: tomb, brand, core, state, brandOnly, disabled, disabledBrands),
+«contacts: 403 <caller> <kind> <id> <reason>» (reason: tomb, brand, core, state, brandOnly, disabled, disabledBrands, page),
 ohne Inhalt und Personendaten, höchstens einmal pro caller und Minute.
 Die Marke bietet intern nur POST /api/internal/contacts/hint an und holt selbst ab; PUT und GET bedient nur die Drehscheibe
 (handle_internal mit hub=True).
 
 Datensätze (seq nur lokal, nie übertragen):
   Kontakt  {id, <Weissliste>, updated, updated_by, state {v, at, by, who},
-            disabled {on, at, by, who, note}, disabled_brands {<marke>: {on, at, by, who, note}}, deleted, seq}
+            disabled {on, at, by, who, note}, disabled_brands {<marke>: {on, at, by, who, note}},
+            page {id, origin, updated, by}, deleted, seq}
+           page (seit 1.0.7, Konzept Persönliche Homepage Kap. 7): wo die Persönliche Homepage des Kontakts liegt,
+           nie mit Schlüssel. id = link-id (16 hex, "" = keine Homepage), origin = öffentliche Adresse der App,
+           updated = Zeit der letzten Erneuerung. Setzt nur die App, die die Homepage führt (Smart-Album, set_page);
+           den ganzen Link holt eine Marke einzeln über GET /api/internal/contact-page/<contact-id> (Entscheid 236).
            state.v: open | active | rejected
   Anfrage  {id, contact, brand, wish, params, reason, created, updated, updated_by,
             state {v, at, by, who, note, expires_days, grant, error}, deleted, seq}
@@ -34,7 +39,7 @@ Datensätze (seq nur lokal, nie übertragen):
   local.json {id: {on, at, by, who, note}}: Sperre nur in dieser App, nie im Abgleich
 
 Zusammenführen, auf allen Seiten gleich:
-- state, disabled und jeder Eintrag in disabled_brands sind eigene Felder mit eigenem at/by und werden einzeln
+- state, disabled, page und jeder Eintrag in disabled_brands sind eigene Felder mit eigenem at/by und werden einzeln
   zusammengeführt. Der Rest (Stammdaten bzw. Kopf der Anfrage) gleicht sich als Ganzes nach updated/updated_by ab.
 - Für jedes Feld und jeden Block: 1. das grössere at bzw. updated gewinnt; 2. bei Gleichstand das alphabetisch spätere
   by bzw. updated_by; 3. bei Gleichstand der grössere sha256 über das kanonische JSON (sort_keys, separators=(',',':'),
@@ -45,7 +50,12 @@ Zusammenführen, auf allen Seiten gleich:
 - Ein Grabstein gewinnt, wenn sein updated mindestens so neu ist wie die neueste Zeit im Datensatz.
 - Eigene Zeiten steigen streng (mindestens letzte eigene + 1 ms).
 - Änderungen, deren neueste Zeit älter als 12 Monate ist, werden mit «stale» abgewiesen; dann folgt ein voller Abgleich.
-- Fristen: Anfragen open/rejected und Kontakte open ohne Anfrage werden nach 30 Tagen zum Grabstein.
+  Lehnt die Drehscheibe einen Datensatz auch direkt nach dem vollen Abgleich als stale ab, bleibt er hier, wird aber
+  nicht mehr gemeldet (sync.json refused), bis er sich wieder ändert.
+- Fristen: Anfragen open/rejected und Kontakte open ohne Anfrage werden nach 30 Tagen zum Grabstein. Gesperrte Kontakte
+  bleiben, bis die Sperre weg ist. Eine Sperre nur in local.json kennen die anderen Apps nicht: ihr Grabstein gilt auch hier.
+- Eine E-Mail, ein Kontakt: «+ Kontakt» übernimmt einen nie freigegebenen Datensatz mit derselben E-Mail (samt Sperre),
+  und eine Freigabe geht an den schon aktiven Kontakt. Bestehende doppelte werden nie gelöscht oder zusammengelegt.
 """
 import hashlib
 import hmac
@@ -60,7 +70,7 @@ import urllib.request
 import uuid
 from datetime import date
 
-VERSION = "1.0.5"
+VERSION = "1.0.7"
 API = 1
 KINDS = ("contacts", "requests")
 FIELDS = ("first", "last", "email", "phone", "lang", "note", "birth", "has_overview")  # voller Datensatz
@@ -76,6 +86,8 @@ NAME_LEN, NOTE_LEN, REASON_LEN, TEXT_LEN = 60, 500, 300, 200
 ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")  # nur uuid4
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 EMAIL = re.compile(r"[^@\s]+@(?:[\w-]+\.)+[\w-]{2,}")
+PAGE_ID = re.compile(r"^(?:[0-9a-f]{16})?$")
+ORIGIN = re.compile(r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$")
 CLOSED = {"on": True, "at": 0, "by": "", "who": "", "note": "invalid"}  # fail closed
 
 
@@ -218,6 +230,14 @@ def valid_mark(m):
             and isinstance(m.get("by"), str))
 
 
+def valid_page(p):
+    """page nur mit den vier Feldern, ohne Schlüssel; alles andere wird nicht übernommen."""
+    return (isinstance(p, dict) and set(p) == {"id", "origin", "updated", "by"} and isinstance(p["id"], str)
+            and bool(PAGE_ID.match(p["id"])) and isinstance(p["origin"], str) and len(p["origin"]) <= 200
+            and (p["origin"] == "" or bool(ORIGIN.match(p["origin"]))) and isinstance(p["updated"], int)
+            and isinstance(p["by"], str) and bool(NAME.match(p["by"])))
+
+
 def _valid_state(kind, s):
     states = CONTACT_STATES if kind == "contacts" else REQUEST_STATES
     return isinstance(s, dict) and s.get("v") in states and isinstance(s.get("at"), int) and isinstance(s.get("by"), str)
@@ -226,7 +246,8 @@ def _valid_state(kind, s):
 def newest(rec):
     """Neueste Zeit im Datensatz (Kopf, state, Sperren, Grabstein)."""
     times = [rec.get("updated"), rec.get("deleted"), (rec.get("state") or {}).get("at"),
-             (rec.get("disabled") or {}).get("at") if isinstance(rec.get("disabled"), dict) else 0]
+             (rec.get("disabled") or {}).get("at") if isinstance(rec.get("disabled"), dict) else 0,
+             (rec.get("page") or {}).get("updated") if isinstance(rec.get("page"), dict) else 0]
     marks = rec.get("disabled_brands") if isinstance(rec.get("disabled_brands"), dict) else {}
     times += [m.get("at") for m in marks.values() if isinstance(m, dict)]
     return max([t for t in times if isinstance(t, int)] or [0])
@@ -256,6 +277,7 @@ class Book:
         sync = self._read("sync")
         self.sync = {"seq": {k: int((sync.get("seq") or {}).get(k) or 0) for k in KINDS},
                      "pending": {k: list((sync.get("pending") or {}).get(k) or []) for k in KINDS},
+                     "refused": {k: list((sync.get("refused") or {}).get(k) or []) for k in KINDS},
                      "since": {k: int((sync.get("since") or {}).get(k) or 0) for k in KINDS},
                      "full": bool(sync.get("full")), "synced": bool(sync.get("synced")),
                      "last": int(sync.get("last") or 0)}
@@ -298,6 +320,12 @@ class Book:
             self.sync["last"] = max(self.clock(), self.sync["last"] + 1)
             return self.sync["last"]
 
+    def _after(self, rec):
+        """Eigene Zeit, sicher neuer als alles im Datensatz, auch wenn die Uhr der anderen App vorgeht."""
+        with self.lock:
+            self.sync["last"] = max(self.tick(), newest(rec) + 1)
+            return self.sync["last"]
+
     def _store(self, kind, rec, report=True):
         with self.lock:
             self.sync["seq"][kind] += 1
@@ -308,6 +336,8 @@ class Book:
                 pending.append(rec["id"])
             elif not report and rec["id"] in pending:
                 pending.remove(rec["id"])
+            if rec["id"] in self.sync["refused"][kind]:
+                self.sync["refused"][kind].remove(rec["id"])
             self._write(kind, self.data[kind])
             self._write("sync", self.sync)
             return rec
@@ -347,8 +377,10 @@ class Book:
         return sorted(out, key=lambda c: (c["first"].lower(), c["last"].lower(), c["id"]))
 
     def by_email(self, email):
+        """Kontakt zur E-Mail. Gibt es aus dem Abgleich mehrere, zählt der aktive."""
         email = str(email or "").strip().lower()
-        return next((c for c in self.contacts() if c.get("email") == email), None)
+        found = [c for c in self.contacts() if c.get("email") == email]
+        return next((c for c in found if c["state"]["v"] == "active"), found[0] if found else None)
 
     def _email_free(self, email, cid=None):
         other = self.by_email(email)
@@ -356,10 +388,21 @@ class Book:
             raise ContactError("email", "emailTaken", 409, id=other["id"])
 
     def add_contact(self, body, state="active", who=""):
+        """Neuer Kontakt. Gehört die E-Mail einem nie freigegebenen ohne offene Anfrage, wird dieser aktiv: Angaben aus
+        body, was dort fehlt, bleibt; eine Sperre auch."""
         if state not in CONTACT_STATES:
             raise ContactError("state", "state")
         with self.lock:
             clean = self.clean_contact(body)
+            old = self.by_email(clean["email"])
+            if (old and state == "active" and old["state"]["v"] != "active"
+                    and not self.requests(contact=old["id"], state="open")):
+                rec = public(old)
+                rec.update(self.clean_contact({**{k: rec[k] for k in self.fields if k in rec}, **body}))
+                t = self._after(old)
+                rec.update(updated=t, updated_by=self.brand,
+                           state={"v": state, "at": t, "by": self.brand, "who": clean_who(who)})
+                return self._store("contacts", rec)
             self._email_free(clean["email"])
             t = self.tick()
             return self._store("contacts", {
@@ -402,6 +445,20 @@ class Book:
                 raise ContactError("scope", "scope")
             return self._store("contacts", rec)
 
+    def set_page(self, cid, link_id, origin):
+        """Persönliche Homepage am Kontakt eintragen (nur die App, die sie führt). link_id "" = keine Homepage.
+        Nie den Schlüssel übergeben: es gibt kein Feld dafür."""
+        page = {"id": str(link_id or ""), "origin": str(origin or "").rstrip("/"), "updated": 0, "by": self.brand}
+        if not valid_page(page):
+            raise ContactError("page", "page")
+        with self.lock:
+            rec = self._live("contacts", cid)
+            old = rec.get("page") or {}
+            if old.get("id") == page["id"] and old.get("origin") == page["origin"] and old.get("by") == self.brand:
+                return rec
+            rec["page"] = {**page, "updated": self._after(rec)}
+            return self._store("contacts", rec)
+
     def blocked(self, cid, brand=None):
         """Gesperrt für die App: global, pro App oder lokal, oder unklar (fail closed). Fehlt der Kontakt: gesperrt."""
         brand = brand or self.brand
@@ -435,8 +492,7 @@ class Book:
             fn(cid)
 
     def _tomb(self, kind, rid):
-        t = max(self.tick(), newest(self.data[kind].get(rid) or {}) + 1)
-        self.sync["last"] = t
+        t = self._after(self.data[kind].get(rid) or {})
         return self._store(kind, {"id": rid, "deleted": t, "updated": t, "updated_by": self.brand})
 
     # ---------- Anfragen ----------
@@ -450,9 +506,14 @@ class Book:
                and (not contact or r.get("contact") == contact)]
         return sorted(out, key=lambda r: -int(r.get("created") or 0))
 
-    def add_request(self, cid, wish, params=None, reason="", state="open", note=""):
+    def add_request(self, cid, wish, params=None, reason="", state="open", note="", brand=None):
+        """brand: nur die Drehscheibe (Smart, persönliche Homepage) legt eine Anfrage für eine andere Marke an;
+        die Marke übernimmt sie beim Abgleich und führt die Schritte BRAND_ONLY selbst."""
         if not self.contact(cid):
             raise KeyError(cid)
+        brand = brand or self.brand
+        if not NAME.match(str(brand)):
+            raise ContactError("brand", "brand")
         if not NAME.match(str(wish or "")):
             raise ContactError("wish", "wish")
         if state not in ("open", "rejected"):
@@ -460,7 +521,7 @@ class Book:
         reason, params = clean_reason(reason), clean_params(params)
         t = self.tick()
         return self._store("requests", {
-            "id": new_id(), "contact": cid, "brand": self.brand, "wish": wish,
+            "id": new_id(), "contact": cid, "brand": brand, "wish": wish,
             "params": params,
             "reason": reason, "created": t, "updated": t, "updated_by": self.brand,
             "state": {"v": state, "at": t, "by": self.brand, "who": "", "note": clean_text(note, NOTE_LEN),
@@ -480,7 +541,8 @@ class Book:
             return self._store("requests", rec)
 
     def decide(self, rid, ok, who="", note="", expires_days=None):
-        """Freigeben oder ablehnen. Bei der Freigabe wird ein Kontakt open zuerst active (kleinere seq)."""
+        """Freigeben oder ablehnen. Bei der Freigabe wird ein Kontakt open zuerst active (kleinere seq). Gibt es schon
+        einen aktiven mit derselben E-Mail, geht die Anfrage an diesen, und der andere bleibt open."""
         note = clean_limited(note, NOTE_LEN, "note")
         with self.lock:
             r = self.request(rid)
@@ -491,8 +553,16 @@ class Book:
             if ok:
                 if self.blocked(r["contact"], r["brand"]):
                     raise ContactError("state", "contactBlocked", 409)
-                if self.contact(r["contact"])["state"]["v"] != "active":
-                    self.set_state(r["contact"], "active", who)
+                c = self.contact(r["contact"])
+                if c["state"]["v"] != "active":
+                    twins = [x["id"] for x in self.contacts("active") if x.get("email") == c.get("email")]
+                    if any(self.blocked(x, r["brand"]) for x in twins):
+                        raise ContactError("state", "contactBlocked", 409)
+                    if twins:
+                        self._store("requests", {**public(r), "contact": twins[0], "updated": self._after(r),
+                                                 "updated_by": self.brand})
+                    else:
+                        self.set_state(c["id"], "active", who)
             return self._set_request_state(rid, "released" if ok else "rejected", who=clean_who(who),
                                            note=note,
                                            expires_days=int(expires_days) if expires_days else None)
@@ -526,8 +596,13 @@ class Book:
         return done
 
     # ---------- Fristen ----------
+    def _locked(self, c):
+        """Irgendwo gesperrt: global, für irgendeine App oder nur hier (unklar = gesperrt)."""
+        marks = c.get("disabled_brands")
+        return any(self.blocked(c["id"], b) for b in {self.brand, *(marks if isinstance(marks, dict) else ())})
+
     def expire(self, now=None):
-        """Job «aufräumen»: open/rejected-Anfragen und open-Kontakte ohne Anfrage nach 30 Tagen zum Grabstein,
+        """Job «aufräumen»: open/rejected-Anfragen und open-Kontakte ohne Anfrage und Sperre nach 30 Tagen zum Grabstein,
         Grabsteine nach 12 Monaten weg (nicht solange noch zu melden). Zurück: {expired, purged}."""
         now = now or self.clock()
         limit, tomb_limit = now - OPEN_DAYS * DAY_MS, now - TOMB_DAYS * DAY_MS
@@ -538,8 +613,10 @@ class Book:
                     self._tomb("requests", r["id"])
                     expired += 1
             for c in list(self.data["contacts"].values()):
-                if (not c.get("deleted") and c["state"]["v"] == "open" and newest(c) < limit
-                        and not self.requests(contact=c["id"])):
+                mark = self.local.get(c["id"])
+                last = max(newest(c), int(mark.get("at") or 0) if valid_mark(mark) else 0)
+                if (not c.get("deleted") and c["state"]["v"] == "open" and last < limit
+                        and not self.requests(contact=c["id"]) and not self._locked(c)):
                     self._tomb("contacts", c["id"])
                     self.local.pop(c["id"], None)
                     expired += 1
@@ -548,6 +625,7 @@ class Book:
                         and int(rec["deleted"]) < tomb_limit and rid not in self.sync["pending"][kind]]
                 for rid in gone:
                     del self.data[kind][rid]
+                self.sync["refused"][kind] = [x for x in self.sync["refused"][kind] if x in self.data[kind]]
                 if gone:
                     purged += len(gone)
                     self._write(kind, self.data[kind])
@@ -577,6 +655,8 @@ class Book:
             out["disabled"] = rec["disabled"] if valid_mark(rec.get("disabled")) else None
             marks = rec.get("disabled_brands") if isinstance(rec.get("disabled_brands"), dict) else {}
             out["disabled_brands"] = {b: (m if valid_mark(m) else None) for b, m in marks.items() if NAME.match(str(b))}
+            if valid_page(rec.get("page")):
+                out["page"] = {k: rec["page"][k] for k in ("id", "origin", "updated", "by")}
         return out
 
     def _valid(self, kind, rec):
@@ -616,8 +696,10 @@ class Book:
                     out.pop(k, None)
         si, sc = inc["state"], out["state"]
         if wins(si, sc, "at", "by"):
-            if kind == "requests" and si["v"] != sc["v"] and (si["v"] not in REQUEST_NEXT.get(sc["v"], ())
-                                                              or (si["v"] in BRAND_ONLY and si["by"] != out["brand"])):
+            # Die Marke darf eine offene Anfrage selbst freigeben und gleich erfüllen: open → done|error direkt (1.0.8)
+            self_done = sc["v"] == "open" and si["v"] in BRAND_ONLY and si["by"] == out["brand"]
+            if kind == "requests" and si["v"] != sc["v"] and not self_done and (si["v"] not in REQUEST_NEXT.get(sc["v"], ())
+                                                                                or (si["v"] in BRAND_ONLY and si["by"] != out["brand"])):
                 backward = True
             else:
                 out["state"] = si
@@ -631,6 +713,8 @@ class Book:
                 elif wins(m, marks.get(b), "at", "by"):
                     marks[b] = m
             out["disabled_brands"] = marks
+            if inc.get("page") is not None and wins(inc["page"], out.get("page"), "updated", "by"):
+                out["page"] = inc["page"]
         if canonical(out) == canonical(public(cur)):
             return cur, "backward" if backward else "older"
         return out, "backward" if backward else "ok"
@@ -661,6 +745,8 @@ class Book:
         if kind == "contacts":
             if merged.get("disabled") != cur.get("disabled") and (merged.get("disabled") or {}).get("by") != caller:
                 return "disabled"
+            if merged.get("page") != cur.get("page") and (merged.get("page") or {}).get("by") != caller:
+                return "page"
             old = cur.get("disabled_brands") or {}
             for b, m in (merged.get("disabled_brands") or {}).items():
                 if m != old.get(b) and (b != caller or m.get("by") != caller):
@@ -707,11 +793,14 @@ class Book:
         return result
 
     def replace(self, kind, items):
-        """Voller Abgleich (since=0): Kopie ersetzen, eigene noch nicht gemeldete Fassungen danach wieder einführen."""
+        """Voller Abgleich (since=0): Kopie ersetzen, eigene noch nicht gemeldete Fassungen danach wieder einführen.
+        Abgelehnte (refused), die die Drehscheibe nicht hat, bleiben hier und werden nicht gemeldet."""
         with self.lock:
-            mine = [public(self.data[kind][rid]) for rid in self.sync["pending"][kind] if rid in self.data[kind]]
+            refused = set(self.sync["refused"][kind])
+            own = dict.fromkeys(self.sync["pending"][kind] + self.sync["refused"][kind])
+            mine = [public(self.data[kind][rid]) for rid in own if rid in self.data[kind]]
             self.data[kind] = {}
-            self.sync["pending"][kind] = []
+            self.sync["pending"][kind], self.sync["refused"][kind] = [], []
             for rec in items or []:
                 if self._valid(kind, rec):
                     inc = self._incoming(kind, rec)
@@ -724,7 +813,7 @@ class Book:
                 if merged is not cur:
                     self.sync["seq"][kind] += 1
                     self.data[kind][rec["id"]] = {**public(merged), "seq": self.sync["seq"][kind]}
-                    self.sync["pending"][kind].append(rec["id"])
+                    self.sync["refused" if rec["id"] in refused and not cur else "pending"][kind].append(rec["id"])
             self._write(kind, self.data[kind])
             self._write("sync", self.sync)
 
@@ -746,7 +835,8 @@ class Sync:
     Drehscheibe: PUT /api/internal/<kind>/<id>, GET /api/internal/<kind>?since=<seq>, Bearer key, X-Contacts-Brand: Marke.
     400 brand (Marke unbekannt) und 403 syncOff (Marke ausgeschaltet) sind Fehler: nichts wird verworfen.
     PUT-Antworten: 200 {result}, 409 {"error":"stale"} → voller Abgleich beim nächsten Durchgang (nie in einer Schleife
-    wiederholt), 409 backward und 403 forbidden → verworfen."""
+    wiederholt), direkt danach nochmals stale → nicht mehr gemeldet; 409 backward und 403 forbidden → verworfen.
+    Ändert sich ein Datensatz, während er unterwegs ist, bleibt er gemerkt und geht beim nächsten Durchgang hinaus."""
 
     def __init__(self, book, url=None, key=None, timeout=10, opener=None):
         self.book = book
@@ -797,25 +887,44 @@ class Sync:
         self.book.save_sync()
         return len(items)
 
-    def push(self, kind):
-        sent = 0
-        for rid in list(self.book.sync["pending"][kind]):
-            rec = self.book.data[kind].get(rid)
-            if rec is None:
-                self.book.sync["pending"][kind].remove(rid)
-                continue
-            status, data = self._call("PUT", f"/api/internal/{kind}/{rid}", self.book.outgoing(kind, rec))
+    def push(self, kind, full=False):
+        """Eigene Änderungen melden. full: der volle Abgleich ist eben gelaufen, stale ist dann endgültig."""
+        book, sent, refused = self.book, 0, 0
+        for rid in list(book.sync["pending"][kind]):
+            with book.lock:
+                rec = book.data[kind].get(rid)
+                if rec is None:
+                    self._reported(kind, rid)
+                    continue
+                body = book.outgoing(kind, rec)
+            status, data = self._call("PUT", f"/api/internal/{kind}/{rid}", body)
             code = data.get("error") if isinstance(data, dict) else None
             if status == 409 and code == "stale":
-                self.book.sync["full"] = True
-                break
-            if 200 <= status < 300 or status == 409 or (status == 403 and code != "syncOff"):
-                self.book.sync["pending"][kind].remove(rid)
+                if not full:
+                    book.sync["full"] = True
+                elif self._reported(kind, rid, rec["seq"], refused=True):
+                    refused += 1
+            elif 200 <= status < 300 or status == 409 or (status == 403 and code != "syncOff"):
+                self._reported(kind, rid, rec["seq"])
                 sent += 1
             else:
                 raise OSError(f"{kind}/{rid}: {self._reason(status, data)}")
-        self.book.save_sync()
+        if refused:
+            book.log(f"contacts: {refused} {kind} auch nach vollem Abgleich stale, nicht mehr gemeldet")
+        book.save_sync()
         return sent
+
+    def _reported(self, kind, rid, seq=None, refused=False):
+        """Aus pending nehmen, ausser der Datensatz hat seit dem Senden (seq) geändert. Zurück: weggenommen?"""
+        book = self.book
+        with book.lock:
+            cur, pending = book.data[kind].get(rid), book.sync["pending"][kind]
+            if rid not in pending or (cur is not None and cur["seq"] != seq):
+                return False
+            pending.remove(rid)
+            if refused and cur is not None:
+                book.sync["refused"][kind].append(rid)
+            return True
 
     def run(self):
         """Ein Durchgang: zuerst abholen (Kontakte, dann Anfragen), dann melden. Fehler: beim nächsten Mal weiter."""
@@ -830,7 +939,7 @@ class Sync:
                 self.book.log("contacts: voller Abgleich nach stale fertig")
             self.book.sync["full"], self.book.sync["synced"] = False, True
             for kind in KINDS:
-                out["pushed"] += self.push(kind)
+                out["pushed"] += self.push(kind, full)
             self.last = {"at": now_ms(), "ok": True, "error": ""}
         except (OSError, ValueError) as e:
             self.last = {"at": now_ms(), "ok": False, "error": str(e)[:200]}

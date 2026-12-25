@@ -8,6 +8,7 @@ max_every, at; in queue die fertigen Aufträge recent. Fehlt ein Feld (Quelle au
 Kioske (Collage, Puzzle) stehen in DATA_DIR/kiosks.json, nicht in family.json: Sie sind keine Familienmitglieder,
 bekommen nie SMART_HUB_API_KEY, sondern je einen eigenen SMART_HUB_KIOSK_API_KEY. Der Schlüssel wird beim Anlegen und beim Neu-Erzeugen
 genau einmal ausgegeben; Liste, Test und Hub zeigen ihn nie."""
+import hmac
 import json
 import os
 import re
@@ -154,7 +155,7 @@ class Kiosks:
     @classmethod
     def _public(cls, r):
         return {"id": r["id"], "name": r.get("name", ""), "type": r["type"], "typeLabel": KIOSK_TYPES[r["type"]],
-                "url": r.get("url", ""), "adminUrl": r.get("adminUrl", ""), "publicUrl": r.get("publicUrl", ""),
+                "url": r.get("url", ""), "adminUrl": r.get("adminUrl", ""), "publicUrl": r.get("publicUrl", ""), "shareUrl": r.get("shareUrl", ""),
                 "promo": bool(r.get("promo")), "keySet": r.get("keySet", ""),
                 "keyRenewed": r.get("keyRenewed"), "created": r.get("created") or r.get("keySet", ""), "paused": bool(r.get("paused")),
                 "last": r.get("last"), "lastOk": r.get("lastOk"), "lastErr": r.get("lastErr"), "version": r.get("version", ""),
@@ -176,9 +177,17 @@ class Kiosks:
         """Angehakte Kiosks mit Kiosk-URL [{"type", "url"}] in Register-Reihenfolge, ohne Schlüssel (für family.Kiosks.write)"""
         return [{"type": r["type"], "url": r["publicUrl"]} for r in self._load() if r.get("promo") and r.get("publicUrl")]
 
-    def create(self, name, typ, url, admin="", public="", promo=False):
+    def by_key(self, key):
+        """Laufender Eintrag zum Schlüssel (SMART_HUB_KIOSK_API_KEY), None = unbekannt oder pausiert. Nur für den Server."""
+        hit = None
+        for r in self._load():
+            if key and r.get("key") and hmac.compare_digest(str(r["key"]).encode(), key.encode()) and not r.get("paused"):
+                hit = r
+        return hit
+
+    def create(self, name, typ, url, admin="", public="", promo=False, share=""):
         rec = {"id": secrets.token_hex(4), "name": _name(name), "type": _type(typ), "url": _url(url), "adminUrl": _admin(admin),
-               "publicUrl": _pub(public), "promo": _promo(bool(promo))}
+               "publicUrl": _pub(public), "shareUrl": _pub(share), "promo": _promo(bool(promo))}
         key = "hk_" + secrets.token_urlsafe(24)
         today = date.today().isoformat()
         rec.update(key=key, keySet=today, keyRenewed=None, created=today, paused=False, last=None)
@@ -205,6 +214,8 @@ class Kiosks:
                 r["adminUrl"] = _admin(body["adminUrl"])
             if "publicUrl" in body:
                 r["publicUrl"] = _pub(body["publicUrl"])
+            if "shareUrl" in body:
+                r["shareUrl"] = _pub(body["shareUrl"])
             if "promo" in body:
                 r["promo"] = _promo(body["promo"])
             if "paused" in body:

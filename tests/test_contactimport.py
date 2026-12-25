@@ -36,7 +36,8 @@ class Case(unittest.TestCase):
         app.album_links = lambda *a, **k: [{"slug": sl, "albumId": "id-" + sl, "name": t, "count": 3}
                                            for al in self.codes.values() for t, sl in al]
         self.addCleanup(setattr, app, "album_links", links)
-        app._import_immich.update(links=(0, None), faces=(0, None))
+        app._import_links.update(at=0, v=None)
+        app.STORE.drop("people")
         self.clean()
         self.addCleanup(self.clean)
 
@@ -361,15 +362,14 @@ class Speed(Case):
         app.contact_import_count()
         self.assertEqual(asked, [])
         app.contact_import_view({}, opened=True), app.contact_import_view({"p:aaa111": {"to": "group"}})
-        self.assertEqual(sorted(asked), ["faces", "links"])
+        self.assertEqual(asked, ["links"])  # die Namen der Gesichter kommen aus dem Speicher
         app.contact_import_apply({"p:aaa111": {}}, "test")
-        self.assertEqual(sorted(asked), ["faces", "faces", "links"])  # die Übernahme liest die Gesichter frisch
+        self.assertEqual(sorted(asked), ["faces", "links"])  # die Übernahme liest die Gesichter frisch
 
     def test_open_shows_new_albums(self):
         """Vorgewärmt durch den Hinweis, danach ein Album geteilt: beim Öffnen zählt es mit."""
         self.person("aaa111", "Anna Muster", 1)
-        for t in self.app.import_warm():
-            t.join()
+        self.app.import_warm().join()
         self.codes["aaa111"].append(("Neu", "aaa111-neu"))
         self.app.link_index = lambda: {"aaa111": {"albums": [], "slugs": {}}}  # nur über Immich sichtbar
         self.assertEqual(self.app.contact_import_view({})["items"][0]["rows"][0]["albums"], 1)
@@ -377,11 +377,11 @@ class Speed(Case):
 
     def test_failure_is_not_kept(self):
         app = self.app
-        faces = app.pgroup_names
-        self.addCleanup(setattr, app, "pgroup_names", faces)
-        app.pgroup_names = lambda: None
+        faces = app.names_shown
+        self.addCleanup(setattr, app, "names_shown", faces)
+        app.names_shown = lambda: None
         self.assertFalse(app.contact_import_view({})["faces_ok"])
-        app.pgroup_names = faces
+        app.names_shown = faces
         self.assertTrue(app.contact_import_view({})["faces_ok"])
 
 

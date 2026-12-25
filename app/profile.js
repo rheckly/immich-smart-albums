@@ -22,6 +22,10 @@
 // - data-extra="templateId" (seit 1.4.0): Inhalt von <template id="…"> kommt nach Darstellung und Sprache, hinter einer
 //   Trennlinie. Gedacht für eigene Einträge der Seite als <a class="pm-item" href="…"> oder <button class="pm-item">,
 //   Texte und Klicks gehören der Seite (z. B. «Meine Daten»).
+// - data-photo="/pfad/bild.jpg" (seit 1.6.0, Persönliche Homepage): Profilbild im Kreis und im Menükopf statt der Initialen;
+//   lädt es nicht, bleiben die Initialen.
+// - Darstellung «System · Hell · Dunkel» (seit 1.6.0, GD K2/O11, Standard in allen Marken): System löscht die eigene Wahl
+//   und ist ohne Wahl markiert. data-theme-auto="off" zeigt nur Hell und Dunkel (Übergang, bis die Marke nachzieht).
 // Farben aus den App-Tokens (--card, --line, --text, --muted, --accent, --bg; Design-Entscheid 2), nur der Schatten ist eigen.
 // Braucht t(), onLang(), setLang(), lang, LANGS und TEXTS aus i18n.js
 (() => {
@@ -36,6 +40,8 @@
     background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:12px;
     box-shadow:0 12px 40px var(--pm-shadow); padding:8px; z-index:50; text-align:left; font:15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
   #profileMenu[hidden] { display:none; }
+  #profileBtn.pm-photo, #profileMenu .pm-circle.pm-photo { overflow:hidden; padding:0; }
+  #profileBtn.pm-photo img, #profileMenu .pm-circle.pm-photo img { width:100%; height:100%; object-fit:cover; border-radius:50%; display:block; }
   #profileMenu .pm-who { display:flex; gap:12px; align-items:center; padding:10px 10px 14px; border-bottom:1px solid var(--line); margin-bottom:4px; }
   #profileMenu .pm-who .pm-circle { width:44px; height:44px; flex:none; border-radius:50%; display:grid; place-items:center;
     font:600 15px system-ui, sans-serif; color:var(--on-accent); background:var(--accent); }
@@ -75,6 +81,15 @@
     return first(String(user || "")) || "?";
   }
 
+  // Profilbild statt Initialen; lädt es nicht, bleiben die Initialen
+  function photo(node, src, label) {
+    const img = new Image();
+    img.alt = ""; img.decoding = "async";
+    img.onload = () => { node.classList.add("pm-photo"); node.replaceChildren(img); };
+    img.onerror = () => { node.classList.remove("pm-photo"); node.textContent = label; };
+    img.src = src;
+  }
+
   async function logout(path) {
     try { await fetch(path, { method: "POST", redirect: "manual" }); } catch { /* Die Login-Seite kommt trotzdem */ }
     location.replace("/login");  // ersetzt den Eintrag: «Zurück» führt nicht in die abgemeldete App (Entscheid 42)
@@ -83,8 +98,10 @@
   // localStorage kann fehlen oder werfen (privater Modus): dann gilt die Wahl nur bis zum Neuladen
   function savedTheme() { try { return localStorage.getItem("theme"); } catch { return null; } }
   function saveTheme(value) {
-    try { localStorage.setItem("theme", value); } catch { /* nur für diese Seite */ }
-    if (typeof applyTheme === "function") applyTheme(); else document.documentElement.dataset.theme = value;
+    try { if (value === "auto") localStorage.removeItem("theme"); else localStorage.setItem("theme", value); } catch { /* nur für diese Seite */ }
+    if (typeof applyTheme === "function") applyTheme();
+    else if (value === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = value;
     if (typeof drawTheme === "function") drawTheme();
   }
 
@@ -118,9 +135,12 @@
     menu.id = "profileMenu"; menu.hidden = true;
 
     let picked = null;  // Falls localStorage nicht geht: die Wahl dieser Seite
+    const auto = slot.dataset.themeAuto !== "off";
+    const autoText = () => { const x = t("profile.auto"); return x && x !== "profile.auto" ? x : "System"; };
     const theme = segRow("pmTheme",
-      [{ value: "light", text: () => t("profile.light") }, { value: "dark", text: () => t("profile.dark") }],
-      () => savedTheme() || picked,  // Ohne eigene Wahl (System) ist nichts markiert
+      [...(auto ? [{ value: "auto", text: autoText }] : []),
+        { value: "light", text: () => t("profile.light") }, { value: "dark", text: () => t("profile.dark") }],
+      () => savedTheme() || picked || (auto ? "auto" : null),  // Ohne eigene Wahl ist «System» markiert
       value => { picked = value; saveTheme(value); });
     const language = segRow("pmLang",
       LANGS.map(l => ({ value: l, text: () => (TEXTS[l] && TEXTS[l][`lang.${l}`]) || l.toUpperCase() })),  // Jede Sprache in sich selbst
@@ -138,6 +158,7 @@
       btn.textContent = label;
       const who = el("div", "pm-who"), circle = el("span", "pm-circle"), text = el("div"), nameEl = el("div", "pm-name");
       circle.textContent = label; circle.setAttribute("aria-hidden", "true");
+      if (slot.dataset.photo) { photo(btn, slot.dataset.photo, label); photo(circle, slot.dataset.photo, label); }
       nameEl.textContent = guest.name || label;
       text.append(nameEl);
       if (slot.dataset.service) { const sv = el("div", "pm-sub"); sv.textContent = slot.dataset.service; text.append(sv); }

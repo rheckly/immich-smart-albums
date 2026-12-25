@@ -22,6 +22,8 @@ services:
       LINK_URL: ${LINK_URL:-}                             # how your reverse proxy reaches port 8081
       GALLERY_URL: ${GALLERY_URL:-}                       # public gallery (port 8082)
       IMMICH_LIBRARY: ${IMMICH_LIBRARY:-}                 # external library path as Immich sees it (gallery albums)
+      # --- Optional: personal homepages of your contacts (/p/ on port 8081) ---
+      OWNER_NAME: ${OWNER_NAME:-}                         # name guests read; empty = neutral texts without a name
       # --- Sign-in and reverse proxy ---
       LOGIN_NAME: ${LOGIN_NAME:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}               # IP(s) of your reverse proxy as the container sees it
@@ -63,7 +65,7 @@ services:
       # - ./family/state:/family-state
     ports:
       - "${SMART_PORT:-8080}:8080"                        # admin (only you; keep it off the internet)
-      - "${SMART_LINK_PORT:-8081}:8081"                   # overview pages, ZIP downloads, upload areas (public)
+      - "${SMART_LINK_PORT:-8081}:8081"                   # overview pages, homepages, ZIP downloads, upload areas (public)
       - "${SMART_GALLERY_PORT:-8082}:8082"                # public gallery (optional)
     # Optional: if Immich runs in Docker on the same host, join its network and use
     # IMMICH_URL=http://immich_server:2283. Uncomment both blocks and check the network name

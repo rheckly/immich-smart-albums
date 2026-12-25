@@ -48,11 +48,15 @@ import contactsmart  # noqa: E402
 import family  # noqa: E402
 import gallery  # noqa: E402
 import immich  # noqa: E402
+import homepage  # noqa: E402
 import hub as hubmod  # noqa: E402
 import jobs as jobmod  # noqa: E402
 import mailer  # noqa: E402
 import monitor as monmod  # noqa: E402
+import ownphotos  # noqa: E402
+import personal_page as pp  # noqa: E402
 import preview as previews  # noqa: E402
+import slowlog  # noqa: E402
 import store as storemod  # noqa: E402
 import upload as upmod  # noqa: E402
 import zipdl  # noqa: E402
@@ -187,7 +191,7 @@ def protocol_csv(who="", q=""):
     import csv
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["Wann", "Wer", "Was", "Person"])
+    w.writerow(["Wann", "Wer", "Was", "Kontakt"])
     for e in (x for x in load_protocol(who) if protocol_match(x, q)):
         w.writerow([e["when"].replace("T", " ")[:19], e["who"], e["what"], e["person"]])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
@@ -226,15 +230,21 @@ def csp_hash(js):
     return f"'sha256-{base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()}'"
 
 
+def umami_links_attrs():
+    """Attribute von hp.js auf den Freigabeseiten, wenn ein Skript es selbst anhängt."""
+    attrs = {"src": UMAMI_URL + "/hp.js", "data-website-id": UMAMI_LINKS, "data-tag": UMAMI_BRAND, "data-before-send": "hpSend",
+             "data-exclude-search": "true", "data-exclude-hash": "true"}
+    if UMAMI_DOMAINS:
+        attrs["data-domains"] = UMAMI_DOMAINS
+    return attrs
+
+
 def share_track_js():
     """Umami für die Immich-Seiten /s/<Slug> und /share/<Key> (über /og/g/…js, das NPM einfügt): Baustein mit Marke und /link/,
     dann hp.js. Solange NPM noch seinen alten Tracker (data-before-send="hpLink") einsetzt, bleibt es still, sonst zählt alles doppelt."""
     if not UMAMI_LINKS:
         return ""
-    attrs = {"src": UMAMI_URL + "/hp.js", "data-website-id": UMAMI_LINKS, "data-tag": UMAMI_BRAND, "data-before-send": "hpSend",
-             "data-exclude-search": "true", "data-exclude-hash": "true"}
-    if UMAMI_DOMAINS:
-        attrs["data-domains"] = UMAMI_DOMAINS
+    attrs = umami_links_attrs()
     return (HP_UMAMI_JS + "\n(function(){var d=document;function go(){if(window.hpSend||d.querySelector('script[data-before-send=\"hpLink\"]'))return;"
             f"var hp=window.hpUmami.create({{brand:{json.dumps(UMAMI_BRAND)},path:'/link/'}});window.hp=hp;window.hpSend=hp.send;"
             f"var s=d.createElement('script'),a={json.dumps(attrs)};s.defer=true;for(var k in a)s.setAttribute(k,a[k]);d.head.appendChild(s)}}"
@@ -245,7 +255,7 @@ SHARE_TRACK_JS = share_track_js()
 
 
 def umami_tags(site, path, inline=False):
-    """Baustein hp-umami.js mit festem Pfad (/app/, /link/, /link/hinweis, /link/zip, /link/upload, /galerie/…) und danach hp.js von Umami.
+    """Baustein hp-umami.js mit festem Pfad (/app/, /link/album-overview, /link/hinweis, /link/zip, /link/upload, /galerie/…) und danach hp.js von Umami.
     inline: Baustein im Dokument (Hash in der CSP) statt /hp-umami.js. Leer ohne Website-ID."""
     if not site:
         return ""
@@ -313,30 +323,71 @@ class AlbumMissing(SyncStop):
     pass
 
 
-_immich_api = immich.make_api(IMMICH_URL, API_KEY)
+_immich_call = immich.make_api(IMMICH_URL, API_KEY)
+
+
+def _immich_api(method, path, body=None, raw=False, key=None):
+    """Immich-Aufruf mit Dauer-Log: lange Abfragen stehen mit Weg und Dauer im Log, ohne IDs und Suchtext."""
+    with slowlog.watch("Immich", method, path, slowlog.IMMICH_SECS, log):
+        return _immich_call(method, path, body, raw, key)
+
+
 STORE = storemod.Store(os.path.join(DATA_DIR, "store"))  # Marken-Speicher: gesammelter Stand aller Quellen
 _LINK_PATH_RE = re.compile(r"^/shared-links/([0-9a-fA-F-]{36})$")
 _ALBUM_PATH_RE = re.compile(r"^/albums/([0-9a-fA-F-]{36})$")
-_link_dirty = {"ids": set(), "full": False}  # Immich-Links, die seit dem letzten Stand geändert wurden
+# Immich-Links, die seit dem letzten Stand geändert wurden. Jede Änderung hat eine laufende Nummer: Eine Liste, deren Abfrage
+# vorher begann, kennt sie vielleicht nicht und darf sie nicht als erledigt abhaken (hist: Link -> Nummer, full: ganze Liste).
+_link_dirty = {"ids": set(), "full": False, "n": 0, "hist": {}, "fulln": 0}
 _link_dirty_lock = threading.Lock()
+
+
+def link_mark(lid=None):
+    """Link (ohne lid: die ganze Liste) als geändert merken."""
+    with _link_dirty_lock:
+        d = _link_dirty
+        d["n"] += 1
+        if lid is None:
+            d["full"], d["fulln"] = True, d["n"]
+            return
+        d["ids"].add(lid)
+        d["hist"].pop(lid, None)
+        d["hist"][lid] = d["n"]
+        while len(d["hist"]) > 500:
+            d["hist"].pop(next(iter(d["hist"])))
+
+
+def link_seq():
+    with _link_dirty_lock:
+        return _link_dirty["n"]
+
+
+def link_done(start):
+    """Ganze Liste übernommen, deren Abfrage bei Nummer start begann: offen bleibt, was danach geändert wurde."""
+    with _link_dirty_lock:
+        d = _link_dirty
+        d["ids"] = {i for i, n in d["hist"].items() if n > start}
+        d["full"] = d["fulln"] > start
 
 
 def api(method, path, body=None, raw=False, key=None):
     """Immich-Aufruf; Änderungen an Links (und gelöschte/umbenannte Alben) merkt sich der Speicher, damit Geteilte Links
-    sie beim nächsten Lesen ohne ganze Sammlung nachführt."""
+    sie beim nächsten Lesen ohne ganze Sammlung nachführt; ebenso umbenannte Personen und geänderte Alben."""
+    start = link_seq()
     r = _immich_api(method, path, body, raw, key)
     if not key and not raw:
         try:
-            link_track(method, path, r)
+            link_track(method, path, r, start)
+            people_track(method, path, body)
+            album_track(method, path, r)
         except Exception as e:  # noqa: BLE001  nie eine Aktion wegen des Speichers abbrechen
             log(f"Speicher: {method} {path}: {e}")
     return r
 
 
-def link_track(method, path, r):
+def link_track(method, path, r, start):
     base = path.split("?")[0]
     if method == "GET" and base == "/shared-links" and isinstance(r, list) and STORE.get("immich"):
-        immich_store_links(r)
+        immich_store_links(r, start)
         return
     m = _LINK_PATH_RE.match(base)
     if method == "POST" and base == "/shared-links" and isinstance(r, dict) and r.get("id"):
@@ -344,13 +395,11 @@ def link_track(method, path, r):
     elif m and method in ("PATCH", "DELETE"):
         lid = m.group(1)
     elif _ALBUM_PATH_RE.match(base) and method in ("PATCH", "DELETE"):
-        with _link_dirty_lock:
-            _link_dirty["full"] = True
+        link_mark()
         return
     else:
         return
-    with _link_dirty_lock:
-        _link_dirty["ids"].add(lid)
+    link_mark(lid)
 
 
 def fetch_people(with_hidden):
@@ -364,16 +413,358 @@ def fetch_people(with_hidden):
     return people
 
 
-def list_people():
-    """Personen für die Auswahl: nur sichtbare mit Namen."""
-    people = fetch_people(False)
-    named = [{"id": p["id"], "name": p["name"]} for p in people if p.get("name")]
-    return sorted(named, key=lambda p: p["name"].lower())
-
-
 def known_people():
-    """{id: name} aller Personen inkl. ausgeblendeter – zum Erkennen gelöschter/zusammengeführter."""
+    """{id: name} aller Personen inkl. ausgeblendeter, immer frisch aus Immich – zum Prüfen vor dem Schreiben und zum
+    Erkennen gelöschter/zusammengeführter. Zum Anzeigen people_shown() oder names_shown() nehmen."""
     return {p["id"]: p.get("name") or "" for p in fetch_people(True)}
+
+
+# ------------------------------------------------- Personen-Speicher (1.0.250): Personen, Fotozahlen, Benutzer
+# DATA_DIR/store/people.json, gefüllt vom Job «Personen aus Immich holen». Ansichten lesen nur *_shown() und warten nie auf
+# Immich; Prüfungen vor dem Schreiben nehmen known_people(). Die Datei enthält Namen: nie ins Log.
+#   {"people": [{"id", "name", "hidden"}], "users": [{"id", "name", "email"}] | None, "me": Benutzer, "counts": {id: Zahl},
+#    "countsAt": Zeitpunkt der letzten ganzen Zählung}
+PEOPLE_COUNT_SECS = 24 * 3600  # so lange gelten die Fotozahlen; neue Personen zählt jeder Lauf
+PEOPLE_COUNT_PAR = 4  # Immich zählt einzeln: höchstens so viele Abfragen gleichzeitig
+PEOPLE_COUNT_GIVEUP = 10  # so viele Fehler nacheinander: Immich ist weg, Zählung abbrechen
+_people_fill = threading.Lock()  # nur einer holt die Liste, die anderen warten und lesen dann denselben Stand
+_people_force = {"counts": False}  # «Jetzt synchronisieren»: alle Fotozahlen neu
+_people_named = {"n": 0, "hist": {}}  # eigene Umbenennungen: id -> (laufende Nummer, Name); schützt sie vor einem laufenden Abruf
+_PERSON_PATH_RE = re.compile(r"^/people/([0-9A-Za-z-]+)$")
+
+
+def _people_data():
+    d = STORE.data("people")
+    return d if isinstance(d, dict) and isinstance(d.get("people"), list) else None
+
+
+def people_track(method, path, body):
+    """Eigene Umbenennung in Immich gleich im Speicher nachführen."""
+    m = _PERSON_PATH_RE.match(path.split("?")[0])
+    if method != "PUT" or not m or not isinstance(body, dict) or "name" not in body:
+        return
+    pid, name = m.group(1), body["name"] or ""
+    with STORE.lock:
+        h = _people_named
+        h["n"] += 1
+        h["hist"].pop(pid, None)
+        h["hist"][pid] = (h["n"], name)
+        while len(h["hist"]) > 500:
+            h["hist"].pop(next(iter(h["hist"])))
+        if _people_data():
+            STORE.update("people", lambda d: dict(d, people=[dict(p, name=name) if p["id"] == pid else p for p in d["people"]]))
+
+
+def _user_row(u):
+    return {"id": u["id"], "name": u.get("name") or u.get("email"), "email": u.get("email")}
+
+
+def _people_list():
+    """Personen und Benutzer holen und speichern; nur ganze Listen, sonst bleibt der alte Stand. Aufrufer hält _people_fill.
+    Antwort: Fehlertext der Benutzer oder ""."""
+    start = _people_named["n"]
+    raw = list({p["id"]: p for p in fetch_people(True)}.values())  # beim Blättern verschobene Personen kämen doppelt
+    seen = None
+    if any("isHidden" not in p for p in raw):
+        seen = {p["id"] for p in fetch_people(False)}
+    rows = [{"id": p["id"], "name": p.get("name") or "",
+             "hidden": bool(p.get("isHidden")) if seen is None else p["id"] not in seen} for p in raw]
+    err, users, me = "", None, None
+    try:
+        users, me = [_user_row(u) for u in api("GET", "/users")], _user_row(api("GET", "/users/me"))
+    except (ImmichError, OSError) as e:
+        err, users = f"Benutzer: {e}"[:200], None
+    with STORE.lock:
+        old = _people_data() or {}
+        named = {i: name for i, (n, name) in _people_named["hist"].items() if n > start}
+        rows = [dict(p, name=named[p["id"]]) if p["id"] in named else p for p in rows]
+        ids = {p["id"] for p in rows}
+        STORE.put("people", {"people": rows, "users": old.get("users") if users is None else users,
+                             "me": old.get("me") if users is None else me,
+                             "counts": {i: n for i, n in (old.get("counts") or {}).items() if i in ids},
+                             "countsAt": old.get("countsAt") or ""})
+    return err
+
+
+def _people_count(force):
+    """Fotozahlen: nur Personen ohne Zahl, alle bei force oder nach PEOPLE_COUNT_SECS. Schlägt eine fehl, bleibt die alte.
+    Antwort: (gezählt, fehlgeschlagen)."""
+    d = _people_data()
+    ids, have = [p["id"] for p in d["people"] if p["name"] and not p["hidden"]], d["counts"]
+    whole = force or _age(d["countsAt"]) > PEOPLE_COUNT_SECS
+    todo = ids if whole else [i for i in ids if i not in have]
+    row, got, bad = [0], {}, []
+
+    def one(pid):
+        if row[0] < PEOPLE_COUNT_GIVEUP:
+            try:
+                got[pid] = int(api("GET", f"/people/{pid}/statistics")["assets"])
+                row[0] = 0
+                return
+            except (ImmichError, OSError, KeyError, TypeError, ValueError):
+                row[0] += 1
+        bad.append(pid)
+    if todo:
+        with concurrent.futures.ThreadPoolExecutor(PEOPLE_COUNT_PAR) as ex:
+            list(ex.map(one, todo))
+        done = whole and row[0] < PEOPLE_COUNT_GIVEUP
+        STORE.update("people", lambda x: dict(x, counts={**x["counts"], **got}, countsAt=storemod.now_iso() if done else x["countsAt"]))
+    return len(got), len(bad)
+
+
+def job_people():
+    """Ein Lauf: zuerst die Listen (gleich gespeichert), danach die Fotozahlen."""
+    force, _people_force["counts"] = _people_force["counts"], False
+    try:
+        with _people_fill:
+            err = _people_list()
+    except Exception as e:  # noqa: BLE001
+        STORE.fail("people", getattr(e, "status", 0) or 0)
+        return {"summary": "Immich nicht erreichbar, letzter Stand bleibt", "errors": [f"Immich: {e}"[:200]]}
+    n, bad = _people_count(force)
+    gave_up = bad >= PEOPLE_COUNT_GIVEUP and not n
+    return {"summary": f"{len(_people_data()['people'])} Personen, {n} Fotozahlen" + (f", {bad} nicht erhalten" if bad else ""),
+            "errors": ([err] if err else []) + (["Fotozahlen nicht erhalten, letzter Stand bleibt"] if gave_up else [])}
+
+
+def people_missing():
+    """Prüfung fand die gewählte Person nicht in Immich: die Auswahl ist alt, darum die Personen gleich neu holen."""
+    if not JOBS.paused("people") and not JOBS.state["people"]["running"]:
+        try:
+            JOBS.run_now("people", "Person fehlt")
+        except ValueError:
+            pass
+    return ValueError("Unbekannte Immich-Person. Die Personen werden gerade neu geholt, bitte danach nochmals wählen.")
+
+
+def _people_shown():
+    """Stand zum Anzeigen; ganz ohne Stand (erster Start) einmal direkt aus Immich."""
+    d = _people_data()
+    if d is None:
+        with _people_fill:
+            if _people_data() is None:
+                _people_list()
+        d = _people_data()
+    return d
+
+
+def people_shown():
+    """Personen für die Auswahl, aus dem Speicher: nur sichtbare mit Namen."""
+    return sorted(({"id": p["id"], "name": p["name"]} for p in _people_shown()["people"] if p["name"] and not p["hidden"]),
+                  key=lambda p: p["name"].lower())
+
+
+def names_shown():
+    """{id: Name} aller Personen (auch ausgeblendete) zum Anzeigen, aus dem Speicher; None ohne Stand und ohne Immich."""
+    try:
+        return {p["id"]: p["name"] for p in _people_shown()["people"]}
+    except (ImmichError, OSError):
+        return None
+
+
+def counts_shown():
+    """Anzahl Fotos pro Person aus dem Speicher; fehlende stehen nicht darin."""
+    return _people_shown()["counts"]
+
+
+# ------------------------------------------------- Alben-Speicher (1.0.251): alle Immich-Alben, eigene und geteilte
+# DATA_DIR/store/albums.json, gefüllt vom Job «Alben aus Immich holen», mit den Feldnamen von Immich. Ansichten lesen nur
+# albums_shown(); eigene Änderungen merkt album_track(), sie werden beim nächsten Lesen einzeln nachgeholt. Vor jeder
+# Änderung an einem Album wird dieses weiterhin direkt geholt. Die Datei enthält Albumnamen: nie ins Log, nie an Gäste.
+ALBUM_FIX_MAX = 40  # so viele Alben einzeln nachholen, sonst die ganze Liste
+ALBUM_FIX_PAR = 4
+ALBUM_FIX_WAIT = 60  # Sekunden Pause, wenn das Nachholen nicht ging
+ALBUM_OLD_SECS = 600  # Freigaben geöffnet und Stand älter: Job im Hintergrund starten
+_album_fill = threading.Lock()  # nur einer holt die ganze Liste
+_album_fix_lock = threading.Lock()  # nur einer holt einzelne Alben nach
+# dirty: noch nachzuholen; hist: eigene Änderungen (id -> laufende Nummer) seit Beginn des letzten ganzen Abrufs, damit ein
+# laufender Abruf sie nicht überschreibt; gone: id -> bis wann nicht nochmals fragen
+_album_mark = {"n": 0, "dirty": set(), "hist": {}, "gone": {}, "wait": 0}
+_ALBUM_SUB_RE = re.compile(r"^/albums/([0-9a-fA-F-]{36})(/.+)?$")
+
+
+def _album_rows():
+    d = STORE.data("albums")
+    return d["albums"] if isinstance(d, dict) and isinstance(d.get("albums"), list) else None
+
+
+def _album_owner(a):
+    """Besitzer {id, name}: v3 nur in albumUsers mit role owner; älter als Feld owner; sonst ownerId."""
+    u = next((x.get("user") or {} for x in a.get("albumUsers") or [] if x.get("role") == "owner"), None) or a.get("owner") or {}
+    return {"id": u.get("id") or a.get("ownerId") or "", "name": u.get("name") or ""}
+
+
+def _album_row(a, own=None):
+    owner = _album_owner(a)
+    if own is None:
+        me = (_people_data() or {}).get("me") or {}
+        own = not me.get("id") or not owner["id"] or owner["id"] == me["id"]
+    return dict({k: a.get(k) for k in ("id", "albumThumbnailAssetId", "startDate", "endDate", "updatedAt")},
+                albumName=a.get("albumName") or "", assetCount=a.get("assetCount") or 0, owner=owner, own=own)
+
+
+def _album_put(rows, gone=()):
+    """Einzelne Zeilen ersetzen, anfügen oder entfernen. Aufrufer hält STORE.lock."""
+    new = {r["id"]: r for r in rows}
+    drop = set(gone)
+
+    def apply(d):
+        have = {r["id"] for r in d["albums"]}
+        return dict(d, albums=[new.get(r["id"], r) for r in d["albums"] if r["id"] not in drop]
+                    + [r for i, r in new.items() if i not in have])
+    if _album_rows() is not None and (new or drop):
+        STORE.update("albums", apply)
+
+
+def album_track(method, path, r):
+    """Eigene Änderung an einem Album: neues und gelöschtes gleich nachführen, alles andere beim nächsten Lesen nachholen."""
+    if method == "GET":
+        return
+    base = path.split("?")[0]
+    m = _ALBUM_SUB_RE.match(base)
+    new = method == "POST" and base == "/albums" and isinstance(r, dict) and r.get("id")
+    if not m and not new:
+        return
+    aid = r["id"] if new else m.group(1)
+    with STORE.lock:
+        k = _album_mark
+        k["n"] += 1
+        k["hist"][aid] = k["n"]
+        k["gone"].pop(aid, None)
+        if new:
+            _album_put([_album_row(r, True)])
+        elif method == "DELETE" and not m.group(2):
+            k["dirty"].discard(aid)
+            _album_put([], [aid])
+        else:
+            k["dirty"].add(aid)
+
+
+def _album_list():
+    """Eigene und geteilte Alben holen und speichern. Scheitert eine der beiden Abfragen, bleibt der alte Stand (nie eine
+    halbe Liste). Aufrufer hält _album_fill."""
+    start = _album_mark["n"]
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        f_own, f_shared = ex.submit(_immich_api, "GET", "/albums"), ex.submit(_immich_api, "GET", "/albums?shared=true")
+        lists = ((True, f_own.result()), (False, f_shared.result()))
+    rows = {}
+    for own, got in lists:
+        for a in got:
+            rows.setdefault(a["id"], _album_row(a, own))
+    with STORE.lock:
+        k = _album_mark
+        late = {i: n for i, n in k["hist"].items() if n > start}  # während des Abrufs selbst geändert: unser Stand gilt
+        have = {r["id"]: r for r in _album_rows() or []}
+        for i in late:
+            if i in have:
+                rows[i] = have[i]
+            elif i not in k["dirty"]:
+                rows.pop(i, None)  # selbst gelöscht
+        STORE.put("albums", {"albums": list(rows.values())})
+        k["hist"], k["gone"], k["wait"] = late, {}, 0
+        k["dirty"] &= set(late)
+
+
+def _album_fetch(ids):
+    """Alben einzeln holen: ({id: Album oder None = gibt es nicht mehr}); fehlende Schlüssel = nicht erhalten."""
+    got = {}
+
+    def one(aid):
+        try:
+            got[aid] = _immich_api("GET", f"/albums/{aid}")
+        except ImmichError as e:
+            if is_not_found(e):  # jede andere Absage lässt die Zeile stehen
+                got[aid] = None
+        except OSError:
+            pass
+    with concurrent.futures.ThreadPoolExecutor(ALBUM_FIX_PAR) as ex:
+        list(ex.map(one, ids))
+    return got
+
+
+def _album_fix(links):
+    """Geänderte Alben und solche aus links, die im Speicher fehlen, einzeln nachholen; sehr viele holt der Job."""
+    with _album_fix_lock:
+        k, now = _album_mark, time.time()
+        if now < k["wait"]:
+            return
+        with STORE.lock:
+            have = {r["id"]: r for r in _album_rows()}
+            want = {(x.get("album") or {}).get("id") or x.get("albumId") for x in links or [] if x.get("type") != "INDIVIDUAL"}
+            todo = k["dirty"] | {i for i in want if i and i not in have and k["gone"].get(i, 0) < now}
+            seen = {i: k["hist"].get(i) for i in todo}
+        if not todo:
+            return
+        if len(todo) > ALBUM_FIX_MAX:
+            album_refresh("viele Änderungen")
+            return
+        got = _album_fetch(sorted(todo))
+        with STORE.lock:
+            same = {i for i in got if k["hist"].get(i) in (seen[i], None)}  # inzwischen nochmals geändert: bleibt offen
+            _album_put([_album_row(got[i], (have.get(i) or {}).get("own")) for i in same if got[i]],
+                       [i for i in same if not got[i] and i in have])
+            k["dirty"] -= same
+            k["gone"].update({i: now + ALBUM_FIX_WAIT for i in same if not got[i]})
+        if len(got) < len(todo):
+            k["wait"] = time.time() + ALBUM_FIX_WAIT
+
+
+def albums_shown(links=None):
+    """Alle Alben zum Anzeigen aus dem Speicher, mit den eigenen Änderungen: [{id, albumName, assetCount,
+    albumThumbnailAssetId, startDate, endDate, updatedAt, owner, own}]. links: Immich-Links, deren Alben dabei sein müssen.
+    Ganz ohne Stand (erster Start) einmal direkt aus Immich."""
+    if _album_rows() is None:
+        with _album_fill:
+            if _album_rows() is None:
+                _album_list()
+    _album_fix(links)
+    return _album_rows()
+
+
+def album_refresh(why):
+    """Job im Hintergrund starten, wenn er nicht pausiert ist und nicht schon läuft."""
+    if not JOBS.paused("albums") and not JOBS.state["albums"]["running"]:
+        try:
+            JOBS.run_now("albums", why)
+        except ValueError:
+            pass
+
+
+def album_opened():
+    """Freigaben geöffnet: ist der Stand älter als ALBUM_OLD_SECS, holt der Job im Hintergrund einen neuen."""
+    m = STORE.meta("albums") or {}
+    if JOBS.every("albums") and min(_age(m.get("at")), _age(m.get("tried"))) > ALBUM_OLD_SECS:
+        album_refresh("Stand älter als 10 Minuten")
+
+
+def job_albums():
+    try:
+        with _album_fill:
+            _album_list()
+    except Exception as e:  # noqa: BLE001
+        STORE.fail("albums", getattr(e, "status", 0) or 0)
+        return {"summary": "Immich nicht erreichbar, letzter Stand bleibt", "errors": [f"Immich: {e}"[:200]]}
+    return {"summary": f"{len(_album_rows())} Alben", "errors": []}
+
+
+class RunPeople:
+    """Personen für einen Abgleichlauf: einmal frisch aus Immich statt pro Smart-Album, nie aus dem Speicher.
+    Fehlt eine Person, holt get() die Liste nochmals, bevor jemand sie für gelöscht hält; ebenso nach MAX Sekunden."""
+    MAX = 300
+
+    def __init__(self):
+        self.known, self.at, self.new = None, 0.0, False
+
+    def load(self):
+        t = time.monotonic()
+        self.known, self.at, self.new = known_people(), t, True  # new: für dieses Album eben geholt
+        return self.known
+
+    def get(self, need):
+        self.new = False
+        if self.known is None or time.monotonic() - self.at > self.MAX or set(need) - self.known.keys():
+            return self.load()
+        return self.known
 
 
 def check_id(i):
@@ -383,11 +774,12 @@ def check_id(i):
 
 
 def list_users(owner=False):
-    """Immich-Benutzer ohne mich; mit owner=True steht der Eigentümer (API-Schlüssel) zuoberst, nur zur Anzeige (1.0.108)."""
-    users = api("GET", "/users")
-    me = api("GET", "/users/me")
-    row = lambda u: {"id": u["id"], "name": u.get("name") or u.get("email"), "email": u.get("email")}
-    return ([dict(row(me), owner=True)] if owner else []) + [row(u) for u in users if u["id"] != me["id"]]
+    """Immich-Benutzer ohne mich zur Anzeige, aus dem Speicher; mit owner=True steht der Eigentümer (API-Schlüssel) zuoberst."""
+    d = _people_shown()
+    users, me = d["users"], d["me"]
+    if users is None:
+        users, me = [_user_row(u) for u in api("GET", "/users")], _user_row(api("GET", "/users/me"))
+    return ([dict(me, owner=True)] if owner else []) + [u for u in users if u["id"] != me["id"]]
 
 
 def search_ids(flt):
@@ -421,8 +813,8 @@ PLACE_FIELDS = ("country", "state", "city")
 LEAF_KINDS = ("person", "place", "period", "folder", "source", "tag", "album", "camera", "rating", "favorite", "kind", "pgroup")
 CAMERA_FIELDS = {"make": "make", "model": "model", "lens": "lensModel"}  # Baustein -> Immich-Filter
 KIND_FILTER = {"image": ("type", "IMAGE"), "video": ("type", "VIDEO"), "live": ("isMotion", True)}
-TYPE_KINDS = {"person": {"person", "pgroup"}, "place": {"place"}, "period": {"period"}, "folder": {"folder"}, "combo": set(LEAF_KINDS)}
-TYPE_LABEL = {"person": "Person", "object": "Objekt", "place": "Ort", "period": "Zeitraum", "folder": "Ordner",
+TYPE_KINDS = {"person": {"person", "pgroup"}, "person_group": {"person", "pgroup"}, "place": {"place"}, "period": {"period"}, "folder": {"folder"}, "combo": set(LEAF_KINDS)}
+TYPE_LABEL = {"person": "Person", "person_group": "Personengruppe", "object": "Objekt", "place": "Ort", "period": "Zeitraum", "folder": "Ordner",
               "combo": "Kombination"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PGROUP_ID_RE = re.compile(r"^pg_[A-Za-z0-9-]{1,40}$")
@@ -642,6 +1034,25 @@ def expand_pgroups(tree, by=None):
         return tree
     return dict(tree, items=[expand_pgroups(x, by) for x in tree["items"]],
                 without=[expand_pgroups(x, by) for x in tree.get("without", [])])
+
+
+def formula_type(tree, stored, by=None):
+    """Der Typ ergibt sich aus der Formel: verschiedene Personen ohne die im «ohne» (Gruppen zählen mit ihren Personen).
+    Eine = Person, ab zwei = Personengruppe, Personen zusammen mit anderem = Kombination. Ohne zählbare Person bleibt stored."""
+    kinds = {leaf_kind(n) for n, _ in rule_leaves(tree)}
+    if not kinds & {"person", "pgroup"}:
+        return stored
+    if kinds - {"person", "pgroup"}:
+        return "combo"
+    n = len({x["person"] for x, neg in rule_leaves(expand_pgroups(tree, by)) if not neg and "person" in x})
+    return "person_group" if n > 1 else "person" if n else stored
+
+
+def typed_defs():
+    """Definitionen mit dem Typ aus der Formel; Bestand wird nur beim Lesen umbenannt, die Datei bleibt."""
+    defs = load_defs()
+    by = {g["id"]: g for g in all_pgroups()} if any(rule_refs(rule_tree(d))["pgroup"] for d in defs) else {}
+    return [dict(d, type=formula_type(rule_tree(d), d.get("type") or "person", by)) for d in defs]
 
 
 def pgroup_dead_in(tree, known):
@@ -921,7 +1332,7 @@ def search_album_recent(limit=8):
                   key=lambda x: x[1]["runs"][-1].get("when") or "", reverse=True)
     if not recs:
         return {"albums": []}
-    have = {a["id"]: a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)}
+    have = {a["id"]: a for a in albums_shown()}
     out = []
     for aid, r in recs:
         a = have.get(aid)
@@ -1109,9 +1520,9 @@ def apply_cover(d, album, ids):
     return ""
 
 
-def album_photos(album_id, cursor=None):
-    """Eine Seite Fotos eines Albums (Panel «Fotos» im Smart-Album, 1.0.107): IDs und Cursor für «Weitere Fotos»."""
-    body = {"filter": {"albumIds": {"any": [check_id(album_id)]}}, "size": 120, "withExif": False}
+def album_photos(album_ids, cursor=None):
+    """Eine Seite Fotos aus einem oder mehreren Alben, jedes Foto einmal: IDs und Cursor für «Weitere Fotos»."""
+    body = {"filter": {"albumIds": {"any": [check_id(a) for a in album_ids]}}, "size": 120, "withExif": False}
     if cursor:
         body["cursor"] = cursor
     assets = api("POST", "/search/metadata", body).get("assets", {})
@@ -1246,7 +1657,25 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def sync_one(d):
+def sync_people(d, tree, known):
+    """Bricht ab, wenn eine Person der Regel fehlt: Die Suche fände dann nichts und «exakt» würde das Album leeren."""
+    old = dict(zip(d.get("people", []), d.get("peopleNames", [])))
+    gone = [i for i in dict.fromkeys(n["person"] for n, neg in rule_leaves(tree) if "person" in n and not neg) if i not in known]
+    if gone:
+        raise SyncStop("Person nicht mehr in Immich (gelöscht oder zusammengeführt): "
+                       + ", ".join(old.get(i) or i for i in gone) + " – Regel bearbeiten")
+
+
+def sync_dead(tree, known):
+    dead = pgroup_dead_in(tree, known)
+    if dead:
+        raise SyncStop("Gruppe trifft kein Foto mehr (Person in Immich gelöscht): " + ", ".join(dead)
+                       + " – Gruppe bearbeiten")
+
+
+def sync_one(d, people=None):
+    """people: RunPeople des Laufs, sonst holt der Abgleich die Personen selbst."""
+    people = people or RunPeople()
     t0 = time.time()
     try:
         album = api("GET", f"/albums/{d['albumId']}")
@@ -1254,30 +1683,24 @@ def sync_one(d):
         if is_not_found(e):
             raise AlbumMissing("Album wurde in Immich gelöscht – «Album neu anlegen» oder Regel löschen") from e
         raise
-    # Gelöschte oder zusammengeführte Personen: Die Suche fände dann nichts, und im Modus "exakt"
-    # würde das Album geleert. Deshalb abbrechen (eingeschlossene) bzw. ignorieren (ausgeschlossene).
-    known = known_people()
+    # Gelöschte oder zusammengeführte Personen: abbrechen (eingeschlossene) bzw. ignorieren (ausgeschlossene).
+    tree = rule_tree(d)
+    used = {n["person"] for n, _ in rule_leaves(expand_pgroups(tree)) if "person" in n}
+    known = people.get(used)
     old_names = dict(zip(d.get("people", []), d.get("peopleNames", [])))
     old_names.update(zip(d.get("exclude", []), d.get("excludeNames", [])))
 
     def name(i):
         return known.get(i) or old_names.get(i) or i
 
-    tree = rule_tree(d)
     pos = list(dict.fromkeys(n["person"] for n, neg in rule_leaves(tree) if "person" in n and not neg))
     neg = list(dict.fromkeys(n["person"] for n, neg in rule_leaves(tree) if "person" in n and neg))
-    gone = [i for i in pos if i not in known]
-    if gone:
-        raise SyncStop("Person nicht mehr in Immich (gelöscht oder zusammengeführt): "
-                       + ", ".join(name(i) for i in gone) + " – Regel bearbeiten")
+    sync_people(d, tree, known)
     gone_ex = [i for i in neg if i not in known and i not in pos]
     miss = rule_missing(tree)
     if miss:
         raise SyncStop(" · ".join(miss) + " – Regel bearbeiten")
-    dead = pgroup_dead_in(tree, known)
-    if dead:
-        raise SyncStop("Gruppe trifft kein Foto mehr (Person in Immich gelöscht): " + ", ".join(dead)
-                       + " – Gruppe bearbeiten")
+    sync_dead(tree, known)
     fmiss = folder_missing(tree)
     if fmiss:
         raise SyncStop(" · ".join(f"Ordner nicht gefunden: {p}" for p in fmiss) + ". Umbenannt? Neuen Ordner wählen.")
@@ -1304,6 +1727,13 @@ def sync_one(d):
         blocked_now = sorted(gone_now)
     add = want - have - set(blocked)
     remove = (have - want) if exact else set()
+    if remove and not people.new:  # Liste stammt vom Anfang des Laufs: vor dem Entfernen prüfen, ob noch alle Personen da sind
+        lost = used & known.keys() - people.load().keys()
+        sync_people(d, tree, people.known)
+        sync_dead(tree, people.known)
+        if lost:
+            raise SyncStop("Während des Abgleichs wurde in Immich eine Person gelöscht oder zusammengeführt – "
+                           "zur Sicherheit nichts entfernt, der nächste Abgleich prüft neu")
     for c in chunks(add):
         api("PUT", f"/albums/{d['albumId']}/assets", {"ids": c})
     for c in chunks(remove):
@@ -1325,7 +1755,7 @@ def sync_one(d):
     return res
 
 
-def sync_def(def_id):
+def sync_def(def_id, people=None):
     running.add(def_id)
     try:
         with sync_lock:
@@ -1333,7 +1763,7 @@ def sync_def(def_id):
             if not d:
                 return
             try:
-                res = sync_one(d)
+                res = sync_one(d, people)
                 # Freigabe-Fehler (z.B. Slug vergeben) gehören nicht zum Abgleich: nicht überschreiben
                 if (get_def(def_id) or {}).get("lastError", "").startswith("Freigabe:"):
                     res.pop("lastError", None)
@@ -1364,8 +1794,9 @@ def start_sync(def_ids):
     running.update(def_ids)
 
     def run():
+        people = RunPeople()
         for i in def_ids:
-            sync_def(i)
+            sync_def(i, people)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -1374,9 +1805,9 @@ def job_sync():
     ids = sync_ids()
     running.update(ids)  # Oberfläche sieht alle sofort als «läuft»
     add = rem = 0
-    errs, det = [], []
+    errs, det, people = [], [], RunPeople()
     for i in ids:
-        sync_def(i)
+        sync_def(i, people)
         d = get_def(i)
         if not d:
             continue
@@ -1583,7 +2014,7 @@ def add_extra_links(d, slugs):
 
 
 # ------------------------------------------------------------- Aktionen
-DEF_TYPES = ("person", "object", "place", "period", "folder", "combo")  # Objekt (Smart Search) folgt später
+DEF_TYPES = ("person", "person_group", "object", "place", "period", "folder", "combo")  # Objekt (Smart Search) folgt später
 
 
 def clean_formula(p, typ):
@@ -1610,6 +2041,8 @@ def clean_formula(p, typ):
     miss = rule_missing(tree) if any(rule_refs(tree).values()) else []
     if miss:
         raise ValueError(" · ".join(miss))
+    if typ == "person_group" and formula_type(tree, "") != "person_group":
+        raise ValueError("Typ Personengruppe: mindestens zwei Personen wählen")
     simple = simple_people(tree)
     return {"people": pos, "peopleNames": [names.get(x, "") for x in pos],
             "logic": "OR" if simple and tree["op"] == "or" else "AND",
@@ -1624,11 +2057,12 @@ def clean_payload(p):
     typ = p.get("type") if p.get("type") in DEF_TYPES else "person"
     if typ == "object":
         raise ValueError("Typ «Objekt» (Begriffe über Smart Search) kommt in einer späteren Version")
+    formula = clean_formula(p, typ)
     return {
         "name": name,
-        "type": typ,
+        "type": formula_type(rule_tree(formula), typ),
         "description": (p.get("description") or "").strip(),
-        **clean_formula(p, typ),
+        **formula,
         "mode": "add" if p.get("mode") == "add" else "exact",
         "enabled": bool(p.get("enabled", True)),
         "users": {u["userId"]: ("editor" if u.get("role") == "editor" else "viewer")
@@ -1780,7 +2214,7 @@ def person_links(links=None, anon=None):
     except (ImmichError, OSError):
         return {}
     by, info, pend = {}, {}, load_valid()
-    owner, lid = link_owners(), {}
+    owner, lid, persons = link_owners(), {}, load_persons()
     for x in links:
         code = slug_code(x.get("slug") or "", codes) if x.get("slug") else ""
         album = (x.get("album") or {}).get("id") or x.get("albumId")
@@ -1815,7 +2249,7 @@ def person_links(links=None, anon=None):
             if labels.count(r["person"]) > 1:
                 r["person"] += f" ({code[:4]}…)"
             r.update(info[r["slugs"][0]], url=f"{SHARE_URL}/s/{urllib.parse.quote(r['slugs'][0])}",
-                     overview=ov_url(code))
+                     overview=ov_url(code, persons))
         out[album] = sorted(rows, key=lambda r: (not r["valid"], r["person"].lower()))
     return out
 
@@ -1846,6 +2280,14 @@ def album_views(links):
     return out
 
 
+def links_view():
+    """links_shown() für reine Anzeigen; ohne jeden Stand der Fehler «Immich nicht erreichbar» statt einer leeren Liste."""
+    links = links_shown()
+    if links is None:
+        raise ImmichError("Immich nicht erreichbar")
+    return links
+
+
 def album_days(album_id, frm="", to=""):
     """Aufrufe eines Albums pro Tag (alle seine Links), neueste zuerst, optional von/bis; wer: Person bzw. «Allgemein» mit Anzahl."""
     album_id = check_id(album_id)
@@ -1854,7 +2296,7 @@ def album_days(album_id, frm="", to=""):
         raise ValueError("«von» liegt nach «bis»")
     codes, names, v = known_codes(), load_rcpt(), load_views()
     views, last, since, days = 0, "", "", {}
-    for x in api("GET", "/shared-links"):
+    for x in links_view():
         if ((x.get("album") or {}).get("id") or x.get("albumId")) != album_id or x["id"] not in v:
             continue
         e = v[x["id"]]
@@ -1957,12 +2399,17 @@ def album_links(fresh=False, data=None, since=None):
     data: schon geladene (Alben, Links), dann ohne eigene Abfrage; since: Beginn dieser Abfrage."""
     if fresh or data or time.time() - _links_cache["at"] > 60:
         since, out = since or time.time(), {"links": [], "objects": []}
-        # Anzahl, Zeitraum und Titelbild liefert nur /albums (in /shared-links fehlen sie)
-        albums, shared = data or ([a for q in ("", "?shared=true") for a in api("GET", "/albums" + q)], api("GET", "/shared-links"))
+        # Anzahl und Zeitraum fehlen in /shared-links: aus dem Alben-Speicher. Die Links selbst sind immer frisch.
+        if data:
+            albums, shared = data
+        else:
+            shared = api("GET", "/shared-links")
+            albums = albums_shown(shared)
         info, pend, now = {a["id"]: a for a in albums}, load_valid(), link_now()
         for x in shared:
             album = x.get("album") or {}
-            e = link_entry(x, dict(album, **info.get(album.get("id"), {})), pend, now)
+            fresh_name = {k: album[k] for k in ("albumName", "albumThumbnailAssetId") if album.get(k)}
+            e = link_entry(x, {**album, **info.get(album.get("id"), {}), **fresh_name}, pend, now)
             if e:
                 out[e[0]].append(e[1])
         with _links_lock:
@@ -2032,6 +2479,56 @@ def code_albums(code):
         albums.append((t, sl))
     albums.sort(key=lambda x: x[0].lower(), reverse=True)  # neueste (Datum vorne im Titel) zuoberst
     return {"albums": albums, "slugs": slugs}
+
+
+def overview_groups(code):
+    """Gruppen, in denen der Kontakt hinter einem Code Mitglied ist, für seine Übersicht: [{"name", "url", "albums", "lock"}].
+    Nur solche mit offener Übersicht, auf der etwas geteilt ist. Hat sie ein eigenes Passwort (lock), fehlen ihre Alben."""
+    data, persons, codes = CONTACT_SMART.load(), load_persons(), known_codes()
+    ref = CONTACT_SMART.owners(data).get(code) or (CONTACT_SMART.spare(code) or ("", ""))[1]
+    mine = {code} | {c for c, r in CONTACT_SMART.owners(data).items() if ref and r == ref}
+    smart = {g["id"] for g in data["groups"] if ref and ref in g["members"]}
+    found = [g for c in sorted(mine) for g in groups_of(c, persons)]
+    found += [c for c, r in CONTACT_SMART.owners(data).items() if r in smart]
+    names, out = load_rcpt(), []
+    for g in dict.fromkeys(found):
+        rec = person_rec(g, persons)
+        if g not in codes or g in mine or rec.get("off") or access_state(rec.get("ov") or {}) != "on":
+            continue
+        albums = code_albums(g)["albums"]
+        if names.get(g) and (albums or code_objects(g)):
+            out.append({"name": names[g], "url": ov_url(g, persons), "lock": bool(rec.get("pw")),
+                        "albums": [] if rec.get("pw") else albums})
+    return sorted(out, key=lambda g: g["name"].lower())
+
+
+def overview_albums(albums, groups):
+    """Eigene Alben und die der Gruppen, jedes Immich-Album einmal: [(Titel, Slug, [Gruppen])], Gruppen leer = direkt geteilt.
+    Der eigene Link hat Vorrang, ausser er ist noch gesperrt bis «Gültig ab» und der Gruppe steht das Album schon offen."""
+    meta, best = {x["slug"]: x for x in album_links()}, {}
+    for t, sl, g in [(t, sl, None) for t, sl in albums] + [(t, sl, g) for g in groups for t, sl in g["albums"]]:
+        m = meta.get(sl, {})
+        key, wait = m.get("albumId") or "slug:" + sl, bool(m.get("from"))
+        e = best.get(key)
+        if not e or e["wait"] and not wait:
+            best[key] = {"t": t, "slug": sl, "wait": wait, "from": [g] if g else []}
+        elif e["from"] and g and wait == e["wait"] and g not in e["from"]:
+            e["from"].append(g)
+    return sorted(((e["t"], e["slug"], e["from"]) for e in best.values()), key=lambda x: x[0].lower(), reverse=True)
+
+
+def overview_members(code):
+    """Anzeigenamen der Mitglieder, wenn der Code einer Gruppe gehört, sonst []. Nur Namen, nie Codes, Links oder Angaben."""
+    data, rec, names = CONTACT_SMART.load(), person_rec(code), load_rcpt()
+    own = CONTACT_SMART.owners(data)
+    ref = own.get(code) or (CONTACT_SMART.spare(code) or ("", ""))[1]
+    g = next((x for x in data["groups"] if x["id"] == ref), None)
+    if g and g.get("auto"):  # «Alle Kontakte»: Niemand soll dort das ganze Adressbuch lesen
+        return []
+    out = [CONTACT_SMART.name(c, data) for c in g["members"]] if g else []
+    if rec.get("group"):  # Mitglieder aus «Personen», die noch kein Kontakt sind
+        out += [names.get(c, "") for c in rec.get("members") or [] if not (g and own.get(c))]
+    return sorted((n for n in out if n), key=str.lower)
 
 
 def name_list(names, n=8):
@@ -2223,7 +2720,7 @@ def pgroup_view(g, names):
 
 
 def pgroup_names():
-    """{id: Name} aller Immich-Personen (auch ausgeblendete), None wenn Immich nicht erreichbar ist."""
+    """{id: Name} aller Immich-Personen (auch ausgeblendete) frisch, None wenn Immich nicht erreichbar ist."""
     try:
         return known_people()
     except (ImmichError, OSError):
@@ -2232,6 +2729,22 @@ def pgroup_names():
 
 def pgroups_sorted():
     return sorted(all_pgroups(), key=lambda g: g["label"].lower())
+
+
+def smart_albums_internal(types=None):
+    """Antwort für GET /api/internal/smart-albums?type=person,person_group. Ohne type alle; unbekannte Typen zählen nicht."""
+    want = None if types is None else {x.strip() for x in types.split(",")} & set(DEF_TYPES)
+    out = []
+    for d in typed_defs():
+        typ = d["type"]
+        if want is not None and typ not in want:
+            continue
+        try:
+            upd = int(datetime.strptime(d.get("lastSync") or "", "%Y-%m-%d %H:%M").timestamp())
+        except ValueError:
+            upd = None  # noch nie abgeglichen
+        out.append({"id": d["id"], "name": d.get("name") or "", "type": typ, "album_id": d.get("albumId"), "count": d.get("lastCount"), "updated": upd})
+    return {"items": sorted(out, key=lambda x: (x["name"].casefold(), x["id"]))}
 
 
 def pgroup_uses():
@@ -2247,7 +2760,7 @@ def pgroup_uses():
 
 
 def pgroups_admin():
-    nm, uses, own = pgroup_names(), pgroup_uses(), {g["id"] for g in load_pgroups()}
+    nm, uses, own = names_shown(), pgroup_uses(), {g["id"] for g in load_pgroups()}
     # contacts: Gruppe aus Kontakten, gepflegt unter «Kontakte», hier nur zur Auswahl in Formeln
     return {"groups": [dict(pgroup_view(g, nm), rule=g["rule"], uses=uses.get(g["id"], 0), contacts=g["id"] not in own)
                        for g in pgroups_sorted()],
@@ -2336,25 +2849,6 @@ def pgroup_delete(gid):
             contact_unlink_code(CONTACT_SMART.delete_group(gid).get("code"))
     protocol(f"Personen-Gruppe «{g['label']}» gelöscht")
     return {"ok": True}
-
-
-_pcount = {"t": 0.0, "n": {}}
-
-
-def people_counts():
-    """Anzahl Fotos pro benannter Person für die Auswahl-Tabelle; Immich zählt einzeln, darum 1 h zwischengespeichert."""
-    if time.time() - _pcount["t"] < 3600 and _pcount["n"]:
-        return _pcount["n"]
-
-    def one(pid):
-        try:
-            return pid, (api("GET", f"/people/{pid}/statistics") or {}).get("assets")
-        except ImmichError:
-            return pid, None
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
-        n = dict(ex.map(one, [p["id"] for p in list_people()]))
-    _pcount.update(t=time.time(), n=n)
-    return n
 
 
 # ------------------------------------------------------------ Personen (1.0.109)
@@ -2753,7 +3247,7 @@ def person_link(code, pid):
         if person_rec(code).get("group"):
             raise ValueError("Gruppen haben keine Immich-Person")
         if pid not in known_people():
-            raise ValueError("Unbekannte Immich-Person")
+            raise people_missing()
         r, ip = person_rec(code), immich_person(pid)
         upd = {"person": pid}
         if r.get("person") != pid:
@@ -3113,7 +3607,7 @@ def person_sa(code, def_id):
             raise ValueError("Smart-Album nicht gefunden")
         if not r.get("person"):
             raise ValueError("Zuerst eine Immich-Person verknüpfen")
-        if (d.get("type") or "person") != "person" or r["person"] not in (d.get("people") or []):
+        if def_id != r.get("sa") and (formula_type(rule_tree(d), "person") != "person" or r["person"] not in (d.get("people") or [])):
             raise ValueError("Nur Smart-Alben vom Typ Person mit dieser Immich-Person")
         update_person(code, sa=def_id)
         act(f"Smart-Album '{d['name']}' mit '{who}' verknüpft", who)
@@ -3160,7 +3654,7 @@ def set_pic(code, person="", asset=""):
     pics = load_pics()
     if person:
         if check_id(person) not in known_people():
-            raise ValueError("Unbekannte Immich-Person")
+            raise people_missing()
         if not person_rec(code).get("person"):
             update_person(code, person=person)
         pics[code] = {"person": person}
@@ -3543,7 +4037,7 @@ def settings_state():
     # openMode (1.0.104, Entscheid 44): wie «Andere Dienste» in allen Marken öffnet, für alle Benutzer; nur Smart schreibt
     return {"previewBg": PREVIEW.background(), "previewBgDefault": previews.BG, "openMode": FAMILY_SETTINGS.read()["openMode"],
             "openModes": list(family.OPEN_MODES), "mail": mailer.status(),  # mail (1.0.124): ohne Passwort
-            "pageFooter": page_footer(), "pageFooterDefault": FOOTER_DEFAULT}
+            "eventsUrl": events_url(), "applyUrl": apply_url(), "pageFooter": page_footer(), "pageFooterDefault": FOOTER_DEFAULT}
 
 
 OPEN_MODE_TEXT = {"same": "im gleichen Fenster", "tab": "in einem neuen Tab", "window": "in einem neuen Fenster"}
@@ -3867,13 +4361,13 @@ def card_html(lang, title, body, umami=""):
 # «Hinweis» mit grund aus data-g. Ein Skript für alle Fälle, also feste Hashes in der CSP
 WAIT_CSP = ("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; script-src " + UMAMI_ORIGIN
             + f" {csp_hash(HP_UMAMI_JS)} {csp_hash(HP_HINT_JS)}; connect-src " + (UMAMI_ORIGIN or "'none'"))
-HINT_GRUENDE = ("ungueltig", "abgelaufen", "nicht-aktiv", "noch-nicht", "passwort", "basis")
+HINT_GRUENDE = ("ungueltig", "abgelaufen", "nicht-aktiv", "noch-nicht", "passwort", "basis", "gesperrt")
 
 
 def is_hint_page(parts):
     """Seite, die ein Mensch öffnet (Basis /s/, Übersicht, Album darunter, Warte-Seite): dort meldet Umami; Bilder, Skripte nicht."""
     return (parts == ["s"] or parts[:1] == ["s"] and (len(parts) == 2 or (len(parts) == 3 and parts[2] not in (PIC_PATH, OG_PATH)))
-            or (len(parts) == 3 and parts[:2] == ["og", "wait"]))
+            or (len(parts) == 3 and parts[:2] == ["og", "wait"]) or (len(parts) == 2 and parts[0] == "p"))
 
 
 def hint_html(title, body, grund, lang="de"):
@@ -3929,22 +4423,52 @@ def new_link(album_id, code="", allow_download=False, opts=None, album=None):
     return {"url": link_ref(r)["url"], "new": True}
 
 
-def new_links(album_id, codes, without_person=False, opts=None):
-    """Je einen Link für mehrere Personen (wer schon einen hat, behält ihn), optional einen ohne Person."""
-    if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
-        raise ValueError("codes: Liste von Codes")
-    codes = list(dict.fromkeys(codes))
-    if not codes and not without_person:
-        raise ValueError("Keine Person gewählt")
-    opts = opts or {}
-    link_options(opts)  # erst prüfen, dann anlegen
+def check_recipients(codes, refs=()):
+    """Empfänger prüfen, bevor etwas angelegt wird: codes (Übersicht /s/<Code>) und refs (IDs von Kontakten und Gruppen, 1.0.246).
+    Gesperrte Kontakte bekommen keine neuen Links, unvollständige (ohne E-Mail) schon. Antwort ohne Doppelte: (codes, refs)."""
+    for name, v in (("codes", codes), ("refs", refs)):
+        if not isinstance(v, (list, tuple)) or not all(isinstance(c, str) and c for c in v):
+            raise ValueError(f"{name}: Liste von Texten")
+    codes, refs = list(dict.fromkeys(codes)), list(dict.fromkeys(refs))
     known = known_codes()
     if any(c not in known for c in codes):
-        raise ValueError("Unbekannte Person")
+        raise ValueError("Unbekannter Kontakt oder unbekannte Gruppe")
+    owners = CONTACT_SMART.owners() if codes else {}
+    for ref in refs + [owners[c] for c in codes if c in owners]:
+        CONTACT_SMART.need_target(ref)
+        if CONTACT_BOOK.contact(ref) and CONTACT_BOOK.blocked(ref):
+            raise ValueError(f"'{CONTACT_SMART.name(ref)}' ist gesperrt – zuerst die Sperre aufheben")
+        code = next(iter(contact_codes(ref)), "") if ref in refs else ""
+        if code and person_rec(code).get("off"):
+            raise ValueError(f"'{person_name(code)}' ist deaktiviert – zuerst reaktivieren")
+    return codes, refs
+
+
+def recipient_code(ref):
+    """Code eines Kontakts oder einer Gruppe; beim ersten Teilen entsteht er samt Übersicht."""
+    kind = "group" if CONTACT_SMART.target(ref).get("kind") == "groups" else "contact"
+    return contact_share_code(kind, ref)["code"]
+
+
+def recipient_codes(code):
+    """Alle Codes des Empfängers, dem dieser Code gehört: Ein Kontakt aus «Personen» kann mehrere haben."""
+    ref = CONTACT_SMART.owners().get(code)
+    return [code] + [c for c in (contact_codes(ref) if ref else []) if c != code]
+
+
+def new_links(album_id, codes, without_person=False, opts=None, refs=()):
+    """Je einen Link für mehrere Kontakte und Gruppen (wer schon einen hat, behält ihn), optional einen allgemeinen."""
+    codes, refs = check_recipients(codes, refs)
+    if not codes and not refs and not without_person:
+        raise ValueError("Kein Kontakt und keine Gruppe gewählt")
+    opts = opts or {}
+    link_options(opts)  # erst prüfen, dann anlegen
     # Album und Linkliste einmal für alle Personen: Mehr Abfragen dauern bei vielen Alben länger als der Proxy wartet (504)
     album = api("GET", f"/albums/{check_id(album_id)}")
-    links = shared_now() if codes else []
-    out = [dict(share_album(c, album_id, opts=opts, links=links, album=album), code=c) for c in codes]
+    links = shared_now() if codes or refs else []
+    by_code = {recipient_code(ref): ref for ref in refs}  # erst jetzt: Ohne Album soll keine leere Übersicht entstehen
+    out = [dict(share_album(c, album_id, opts=opts, links=links, album=album), code=c, **({"ref": by_code[c]} if c in by_code else {}))
+           for c in dict.fromkeys(codes + list(by_code))]
     if without_person:
         out.append(dict(new_link(album_id, opts=opts, album=album), code=""))
     kick_previews()
@@ -3952,20 +4476,21 @@ def new_links(album_id, codes, without_person=False, opts=None):
 
 
 def assign_link(link_id, code):
-    """Link ohne Person einer Person zuweisen: Er bekommt die Adresse <Code>-<album>, die alte gilt nicht mehr."""
+    """Allgemeinen Link einem Kontakt oder einer Gruppe zuweisen: Er bekommt die Adresse <Code>-<album>, die alte gilt nicht mehr."""
     codes = known_codes()
     if code not in codes:
-        raise ValueError("Unbekannte Person")
+        raise ValueError("Unbekannter Kontakt oder unbekannte Gruppe")
     x = next((x for x in api("GET", "/shared-links") if x["id"] == link_id), None)
     if not x:
         raise ValueError("Link nicht gefunden")
     slug = x.get("slug") or ""
     if slug and (slug_code(slug, codes) or slug in created_slugs()):
-        raise ValueError("Dieser Link gehört schon einer Person oder einem Smart Album")
+        raise ValueError("Dieser Link gehört schon einem Kontakt, einer Gruppe oder einem Smart-Album")
     album = api("GET", f"/albums/{(x.get('album') or {}).get('id') or x['albumId']}")
     links = album_links(fresh=True)
-    if any(y["albumId"] == album["id"] and slug_code(y["slug"], codes) == code for y in links):
-        raise ValueError("Diese Person hat schon einen Link für dieses Album")
+    mine = recipient_codes(code)
+    if any(y["albumId"] == album["id"] and slug_code(y["slug"], codes) in mine for y in links):
+        raise ValueError(f"'{person_name(code)}' hat schon einen Link für dieses Album")
     slug = new_slug(code, album.get("albumName", ""), links)
     rec = person_rec(code)
     if rec.get("off"):
@@ -3986,11 +4511,10 @@ GALLERY.preview = PREVIEW
 def gallery_state():
     """Einstellungen, Alben zur Auswahl (eigene und geteilte) und Stand des letzten Abgleichs."""
     cfg = GALLERY.config()
-    albums = {a["id"]: {"id": a["id"], "name": a.get("albumName", ""), "count": a.get("assetCount", 0)}
-              for q in ("", "?shared=true") for a in api("GET", "/albums" + q)}
+    albums = {a["id"]: {"id": a["id"], "name": a["albumName"], "count": a["assetCount"]} for a in albums_shown()}
     ic = GALLERY.icon()
     return {"config": {k: cfg[k] for k in gallery.DEFAULTS}, "url": GALLERY_URL, "immich": PUBLIC_URL, "status": GALLERY.status(),
-            "icon": ic[2] if ic else "",
+            "icon": ic[2] if ic else "", "store": store_state("albums"),
             "albums": sorted(albums.values(), key=lambda a: (a["id"] not in cfg["albums"], a["name"].lower()))}
 
 
@@ -4025,14 +4549,15 @@ def backfill_created(index, names):
 
 def share_state():
     """Personen (Codes) mit ihren Alben und die Immich-Alben zur Auswahl."""
-    # Immich nur einmal pro Liste fragen, alles gleichzeitig (1.0.161)
+    # Links frisch aus Immich; Alben, Personen und Benutzer aus dem Speicher
+    album_opened()
     since = time.time()
-    with concurrent.futures.ThreadPoolExecutor(5) as ex:
-        f_own, f_shared = ex.submit(api, "GET", "/albums"), ex.submit(api, "GET", "/albums?shared=true")
-        f_links, f_people, f_users = ex.submit(api, "GET", "/shared-links"), ex.submit(list_people), ex.submit(api, "GET", "/users")
-    own_albums, shared_albums, all_links, people = f_own.result(), f_shared.result(), f_links.result(), f_people.result()
+    with concurrent.futures.ThreadPoolExecutor(3) as ex:
+        f_links, f_people, f_users = ex.submit(api, "GET", "/shared-links"), ex.submit(people_shown), ex.submit(list_users, True)
+    all_links, people = f_links.result(), f_people.result()
+    all_albums = albums_shown(all_links)
     index, names = known_codes(), load_rcpt()
-    links = album_links(data=(own_albums + shared_albums, all_links), since=since)
+    links = album_links(data=(all_albums, all_links), since=since)
     backfill_created(index, names)
     created, by_slug = created_slugs(), {x["slug"]: x for x in links}
     pics, out, by_name = load_pics(), [], {}
@@ -4068,7 +4593,7 @@ def share_state():
                 break
         last = max([(views.get(i) or {}).get("last") or "" for i in ids_of.get(code, [])]
                    + [(views.get("code:" + code) or {}).get("last") or ""])
-        out.append({"code": code, "name": names.get(code, ""), "overview": ov_url(code),
+        out.append({"code": code, "name": names.get(code, ""), "overview": ov_url(code, persons),
                     "new": bool(NEW_CODE.fullmatch(code)), "label": label, "albums": albums,
                     "pic": pic_url(pic), "person": rec.get("person", ""), "asset": pic.get("asset", ""),
                     "picPerson": pic.get("person", ""), "email": rec.get("email", ""), "phone": rec.get("phone", ""),
@@ -4089,27 +4614,21 @@ def share_state():
         n[1] += bool(x.get("allowDownload"))
         n[3] += bool(x.get("password"))
     # Alle Immich-Alben, auch die von anderen mit mir geteilten (Entscheid Roger 18.11.2026, 1.0.95)
-    alb = {}
-    for own, rows in ((True, own_albums), (False, shared_albums)):
-        for a in rows:
-            alb.setdefault(a["id"], dict(a, own=own))
     try:
         unames = {u["id"]: u.get("name") or "" for u in f_users.result()}
     except ImmichError:
         unames = {}
 
     def owner_name(a):
-        """Besitzer (1.0.100): v3 nur in albumUsers mit role owner; älter als Feld owner; sonst ownerId."""
-        u = next((x.get("user") or {} for x in a.get("albumUsers", []) if x.get("role") == "owner"), None) or a.get("owner") or {}
-        return u.get("name") or unames.get(u.get("id") or a.get("ownerId") or "", "")
+        return a["owner"]["name"] or unames.get(a["owner"]["id"], "")
     mine = [{"id": a["id"], "name": a.get("albumName", ""), "count": a.get("assetCount", 0),
              "start": (a.get("startDate") or "")[:10], "end": (a.get("endDate") or "")[:10], "own": a["own"],
              "owner": owner_name(a),
              "thumb": a.get("albumThumbnailAssetId") or "", "links": per_album.get(a["id"], [0, 0, 0, 0])[0], "download": per_album.get(a["id"], [0, 0, 0, 0])[1],
              "invalid": per_album.get(a["id"], [0, 0, 0, 0])[2], "pw": per_album.get(a["id"], [0, 0, 0, 0])[3]}
-            for a in alb.values()]
+            for a in all_albums]
     srcs = source_list()  # Quellen (1.0.144): pro Album, sobald berechnet; Liste nur bei mehr als einer
-    per_src = album_sources({a["id"]: album_stand(a) for a in alb.values()}) if len(srcs) > 1 else {}
+    per_src = album_sources({a["id"]: album_stand(a) for a in all_albums}) if len(srcs) > 1 else {}
     for x in mine:
         if x["id"] in per_src:
             x["sources"] = per_src[x["id"]]
@@ -4119,6 +4638,7 @@ def share_state():
     retired = [{"code": c, "label": rn.get(c) or names.get(c) or c[:3] + "…", "pic": pic_url(pics.get(c, {}))}
                for c in dict.fromkeys(load_retired())]
     return {"people": out, "retired": retired, "albums": mine, "previews": preview_status(all_links),
+            "store": store_state("albums"),
             "links": {"total": len(all_links), "download": sum(bool(x.get("allowDownload")) for x in all_links)},
             "searchAlbums": sorted(load_search_albums()),  # Badge «Suche» (1.0.127)
             "sources": [{"id": x["id"], "name": x["name"]} for x in srcs] if len(srcs) > 1 else [],
@@ -4126,16 +4646,17 @@ def share_state():
 
 
 def share_album(code, album_id, allow_download=False, opts=None, links=None, album=None, quiet=False):
-    """Immich-Album mit einer Person teilen: Link <Code>-<album-slug>, erscheint auf ihrer Übersicht.
+    """Immich-Album mit einem Kontakt oder einer Gruppe teilen: Link <Code>-<album-slug>, erscheint auf der Übersicht.
     links (aus shared_now), album: schon geladen, links wird nachgeführt; quiet (Sammelaktion): ohne Protokolleintrag."""
     if code not in known_codes():
-        raise ValueError("Unbekannte Person")
+        raise ValueError("Unbekannter Kontakt oder unbekannte Gruppe")
     rec = person_rec(code)
     if rec.get("off"):
         raise ValueError(f"'{person_name(code)}' ist deaktiviert – zuerst reaktivieren")
     album = album or api("GET", f"/albums/{check_id(album_id)}")
     links = shared_now() if links is None else links
-    same = next((x for x in links if x["live"] and x["albumId"] == album["id"] and x["slug"].startswith(code + "-")), None)
+    mine = tuple(c + "-" for c in recipient_codes(code))
+    same = next((x for x in links if x["live"] and x["albumId"] == album["id"] and x["slug"].startswith(mine)), None)
     if same:
         return {"url": f"{SHARE_URL}/s/{urllib.parse.quote(same['slug'])}", "new": False}
     slug = new_slug(code, album.get("albumName", ""), links)
@@ -4413,10 +4934,7 @@ def album_stand(a):
 def sources_state():
     """GET /api/sources: Quellen, Quellen pro Album, Fortschritt des Hintergrundlaufs."""
     srcs = source_list()
-    alb = {}
-    for q in ("", "?shared=true"):
-        for a in api("GET", "/albums" + q):
-            alb.setdefault(a["id"], album_stand(a))
+    alb = {a["id"]: album_stand(a) for a in albums_shown()}
     return {"sources": [{"id": s["id"], "name": s["name"]} for s in srcs] if len(srcs) > 1 else [],
             "albums": album_sources(alb), **{k: (list(v) if k == "errors" else v) for k, v in _src_job.items()}}
 
@@ -5490,8 +6008,8 @@ _sh_lock = threading.Lock()
 
 
 def start_share_bulk(code, album_ids, opts):
-    """Viele Alben mit einer Person teilen, im Hintergrund (bei 100+ Alben länger als der Proxy wartet).
-    Lädt die Linkliste einmal; bestehende Links der Person werden übersprungen, Fehler einzeln gemeldet."""
+    """Viele Alben mit einem Kontakt oder einer Gruppe teilen, im Hintergrund (bei 100+ Alben länger als der Proxy wartet).
+    Lädt die Linkliste einmal; bestehende Links des Empfängers werden übersprungen, Fehler einzeln gemeldet."""
     with _sh_lock:
         if _sh_job["running"]:
             raise ValueError("Läuft bereits")
@@ -5501,10 +6019,7 @@ def start_share_bulk(code, album_ids, opts):
         names = []
         try:
             links = shared_now()
-            title = {}
-            for q in ("", "?shared=true"):
-                for a in api("GET", "/albums" + q):
-                    title.setdefault(a["id"], a.get("albumName") or "")
+            title = {a["id"]: a["albumName"] for a in albums_shown()}
             for aid in album_ids:
                 try:
                     r = share_album(code, aid, opts=opts, links=links, quiet=True)
@@ -5518,7 +6033,7 @@ def start_share_bulk(code, album_ids, opts):
                 _sh_job["done"] += 1
         except Exception as e:  # noqa: BLE001
             _sh_job["errors"].append(str(e))
-            log(f"Für Person freigeben: {e}")
+            log(f"Für Kontakte freigeben: {e}")
         finally:
             try:
                 album_links(fresh=True)
@@ -5528,7 +6043,7 @@ def start_share_bulk(code, album_ids, opts):
                         load_rcpt().get(code) or "")
                     kick_previews()
             except Exception as e:  # noqa: BLE001
-                log(f"Für Person freigeben (Abschluss): {e}")
+                log(f"Für Kontakte freigeben (Abschluss): {e}")
             _sh_job["running"] = False
     threading.Thread(target=run, daemon=True).start()
     return dict(_sh_job, errors=[])
@@ -5692,9 +6207,6 @@ def link_managed(x, owner=None, gal=None):
     return owner.get(x.get("slug") or "", "") or ("Öffentliche Galerie" if x["id"] in gal else "")
 
 
-ALBUM_COUNT_SECS = 3600  # Fotozahl pro Album: /albums höchstens stündlich (2 – 13 s bei 1000 Alben)
-
-
 def slim_link(x):
     """Was Geteilte Links und Statistik von einem Immich-Link brauchen; ohne Passwort (nur ob es eines gibt)."""
     album = x.get("album") or {}
@@ -5713,38 +6225,48 @@ def _age(iso):
         return float("inf")
 
 
-def immich_store_links(links):
-    """Ganze Linkliste aus Immich in den Speicher; Fotozahlen bleiben."""
-    with _link_dirty_lock:
-        _link_dirty["ids"].clear()
-        _link_dirty["full"] = False
-    old = STORE.data("immich") or {}
-    STORE.put("immich", dict(old, links=[slim_link(x) for x in links]))
+def immich_store_links(links, start):
+    """Ganze Linkliste aus Immich in den Speicher. start: link_seq() vor der Abfrage."""
+    STORE.put("immich", {"links": [slim_link(x) for x in links]})
+    link_done(start)
 
 
-def immich_collect(albums=False):
-    """Immich in den Speicher: alle Links, dazu die Fotozahlen der Alben höchstens stündlich (albums=True: sofort)."""
+def immich_collect():
+    """Alle Links aus Immich in den Speicher; die Fotozahlen kommen aus dem Alben-Speicher."""
+    start = link_seq()
     links = _immich_api("GET", "/shared-links")
-    old = STORE.data("immich") or {}
-    acount, acat = old.get("acount") or {}, old.get("acountAt") or ""
-    new_album = any(x.get("album") and x["album"].get("id") not in acount for x in links)  # neues Album: Zahl gleich holen
-    if any(x.get("album") for x in links) and (albums or new_album or _age(acat) > ALBUM_COUNT_SECS):
-        acount = {a["id"]: a.get("assetCount") or 0 for a in _immich_api("GET", "/albums")}
-        acat = storemod.now_iso()
-    with _link_dirty_lock:
-        _link_dirty["ids"].clear()
-        _link_dirty["full"] = False
-    STORE.put("immich", {"links": [slim_link(x) for x in links], "acount": acount, "acountAt": acat})
+    immich_store_links(links, start)
     return len(links)
 
 
-def immich_data():
+_immich_fill = threading.RLock()  # nur einer führt den Speicher nach, die anderen warten und lesen dann denselben Stand
+
+
+def links_shown():
+    """Geteilte Links zum Anzeigen, aus dem Speicher und mit den eigenen Änderungen; in Immich selbst geänderte erscheinen
+    nach dem nächsten Sammellauf. Ohne Speicher einmal direkt aus Immich. None: kein Stand und Immich nicht erreichbar.
+    Nie für Prüfungen vor dem Schreiben benutzen."""
+    try:
+        if (STORE.data("immich") or {}).get("links") is None:
+            return api("GET", "/shared-links")
+        return immich_data(counts=False)[0]
+    except (ImmichError, OSError):
+        return (STORE.data("immich") or {}).get("links")
+
+
+def immich_data(counts=True):
+    with _immich_fill:
+        return _immich_data(counts)
+
+
+def _immich_data(counts):
     """(Links, Fotozahlen) aus dem Speicher. Seit dem letzten Stand geänderte Links holt es einzeln nach
     (GET /shared-links/<id>), bei vielen Änderungen oder geänderten Alben die ganze Liste."""
     if (STORE.data("immich") or {}).get("links") is None:
         store_first()
     with _link_dirty_lock:
         ids, full = set(_link_dirty["ids"]), _link_dirty["full"]
+        seen = {i: _link_dirty["hist"].get(i) for i in ids}
     if full or len(ids) > 40:
         immich_collect()
     elif ids:
@@ -5757,25 +6279,20 @@ def immich_data():
                     got[lid] = None
                 else:
                     log(f"Speicher: Link {lid} nicht nachgeführt: {e}")
-        d = STORE.data("immich") or {}
-        known = d.get("acount") or {}
-        counts = {}
-        for x in got.values():  # neues Album: Fotozahl gleich holen statt bis zur nächsten Stunde 0 zu zeigen
-            aid = (x or {}).get("album") and x["album"].get("id")
-            if aid and aid not in known and aid not in counts:
-                try:
-                    counts[aid] = (_immich_api("GET", f"/albums/{aid}?withoutAssets=true") or {}).get("assetCount") or 0
-                except ImmichError:
-                    pass
 
         def apply(d):
             links = [x for x in d.get("links") or [] if x.get("id") not in got] + [x for x in got.values() if x]
-            return dict(d, links=links, acount=dict(d.get("acount") or {}, **counts))
+            return dict(d, links=links)
         STORE.update("immich", apply)
         with _link_dirty_lock:
-            _link_dirty["ids"] -= set(got)
-    d = STORE.data("immich") or {}
-    return d.get("links") or [], d.get("acount") or {}
+            _link_dirty["ids"] -= {i for i in got if _link_dirty["hist"].get(i) == seen[i]}  # inzwischen nochmals geändert: bleibt
+    links = (STORE.data("immich") or {}).get("links") or []
+    if not counts:
+        return links, {}
+    try:
+        return links, {a["id"]: a["assetCount"] for a in albums_shown(links)}
+    except (ImmichError, OSError):
+        return links, {}
 
 
 def immich_links(views, codes, names, now):
@@ -5871,6 +6388,76 @@ def fetch_brands():
     for t in threads:
         t.join(SHARES_TIMEOUT + 1)
     return [(s, res.get(s["id"])) for s in svcs]
+
+
+# Links eines Kontakts aus den Marken mit Kontakten (Antwortfeld «grants»). Immer live geholt, Smart behält keine Kopie.
+GRANT_SOURCES = ("booklet", "duplicates", "fold-image")
+
+
+def _unix(v):
+    """Unix-Sekunden einer Marke als datetime (UTC), None bei allem Unbrauchbaren."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(v, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def grant_row(svc, g):
+    """Ein Link einer Marke für die Oberfläche; None, wenn Pflichtangaben fehlen."""
+    if not isinstance(g, dict) or not isinstance(g.get("id"), (str, int)) or isinstance(g.get("id"), bool):
+        return None
+    text = lambda k: g[k].strip()[:200] if isinstance(g.get(k), str) else ""
+    exp, seen, path = _unix(g.get("expires")), _unix(g.get("lastSeen")), g.get("open")
+    # Nur ein Pfad der Marke selbst, nie eine fremde Adresse
+    ok = isinstance(path, str) and re.fullmatch(r"/(?![/\\])[^\s\"'<>\\]*", path)
+    days = g.get("viewDays")
+    return {"id": str(g["id"])[:100], "title": text("title") or text("bookletName"),
+            "state": "rev" if g.get("revoked") else "exp" if exp and exp <= datetime.now(timezone.utc) else "off" if g.get("active") is False else "on",
+            "until": exp.astimezone().date().isoformat() if exp else "", "url": svc["url"] + (path if ok else "/"),
+            "views": share_views({"views": g.get("visits")}), "last": seen.strftime("%Y-%m-%dT%H:%M:%SZ") if seen else "",
+            "days": view_days([{**d, "date": d.get("day") or d.get("date")} for d in days if isinstance(d, dict)]) if isinstance(days, list) else None}
+
+
+def raw_grants(svc, cid):
+    """Einladungen des Kontakts bei einer Marke, wie sie kommen; [] = keine, None = nicht erreichbar, False = die Marke kennt die Abfrage noch nicht (404)."""
+    req = urllib.request.Request(svc["url"] + "/api/internal/grants?contact=" + urllib.parse.quote(cid, safe=""),
+                                 headers={"Authorization": f"Bearer {SMART_HUB_API_KEY}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=SHARES_TIMEOUT) as r:
+            items = json.loads(r.read(4 * 1024 * 1024))["items"]
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None
+    except Exception:  # Netz, kaputtes JSON
+        return None
+    if not isinstance(items, list):
+        return None
+    # Nur Zeilen dieses Kontakts, auch wenn eine Marke zu viel liefert
+    return [g for g in items if isinstance(g, dict) and g.get("contact") == cid]
+
+
+def fetch_grants(svc, cid):
+    """Links des Kontakts bei einer Marke für die Anzeige; None und False wie raw_grants."""
+    items = raw_grants(svc, cid)
+    return [x for x in (grant_row(svc, g) for g in items) if x] if items else items
+
+
+def contact_grants(cid):
+    """Links eines Kontakts nach Marke [{brand, name, url, up, items}] in der Reihenfolge der Familie.
+    Unvollständige Kontakte kennt keine Marke; Marken ohne diese Abfrage fehlen."""
+    if not SHARES_ON or not CONTACT_BOOK.contact(cid):
+        return []
+    svcs, res = [s for s in family.load_register(FAMILY.path) if s["id"] in GRANT_SOURCES], {}
+    def run(s):
+        res[s["id"]] = fetch_grants(s, cid)
+    threads = [threading.Thread(target=run, args=(s,), daemon=True) for s in svcs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(SHARES_TIMEOUT + 1)
+    return [{"brand": s["id"], "name": s["name"], "url": s["url"], "up": res.get(s["id"]) is not None, "items": res.get(s["id"]) or []}
+            for s in svcs if res.get(s["id"]) is not False]
 
 
 def share_views(x):
@@ -6258,6 +6845,8 @@ def contact_mirror_group(gid):
         old = person_rec(code).get("members") or []
         keep = [c for c in old if c not in own or own[c] in g["members"]]
         mem = keep + [cs[0] for cs, _ in mine if cs and not set(cs) & set(keep)]
+        if g.get("auto"):  # «Alle Kontakte»: berechnet, hier würde die Liste veralten (Sperren) und Mails gingen an alle
+            mem = []
         # Gruppen haben keine Immich-Person; E-Mail und übrige Angaben des Codes bleiben unter «Personen» stehen
         face = {"person": "", "sa": None} if person_rec(code).get("person") else {}
         update_person(code, contact=gid, group=True, greet=g.get("greet") or None, members=mem or None, **face)
@@ -6363,33 +6952,32 @@ def code_album_counts(codes, persons, links=None):
     return out
 
 
-# Was die Prüfliste aus Immich braucht (Links, Namen der Gesichter), kurz behalten: Sie rechnet bei jeder Wahl neu
+# Die Links für die Prüfliste kurz behalten: Sie rechnet bei jeder Wahl neu. Die Namen der Gesichter liegen im Personen-Speicher
 IMPORT_KEEP = 600
-_import_immich = {"links": (0, None), "faces": (0, None)}
-_import_locks = {"links": threading.Lock(), "faces": threading.Lock()}
+_import_links = {"at": 0, "v": None}
+_import_lock = threading.Lock()
 
 
-def import_immich(kind, fresh=False):
-    """kind links oder faces; None, wenn Immich nicht antwortet (das wird nicht behalten)."""
-    with _import_locks[kind]:
-        at, v = _import_immich[kind]
-        if fresh or v is None or time.time() - at > IMPORT_KEEP:
+def import_links(fresh=False):
+    """None, wenn Immich nicht antwortet (das wird nicht behalten)."""
+    with _import_lock:
+        c = _import_links
+        if fresh or c["v"] is None or time.time() - c["at"] > IMPORT_KEEP:
             try:
-                v = album_links() if kind == "links" else pgroup_names()
+                v = album_links()
             except Exception as e:
                 log(f"Übernahme: Links nicht lesbar ({type(e).__name__}), Alben unvollständig gezählt")
                 v = None
-            _import_immich[kind] = (time.time(), v)
-        return v
+            c.update(at=time.time(), v=v)
+        return c["v"]
 
 
 def import_warm():
-    """Links und Gesichter gleichzeitig holen, damit die Prüfliste nicht auf eines nach dem anderen wartet.
-    Die Links kommen beim Öffnen frisch (album_links behält sie selbst 60 s), sonst fehlen eben geteilte Alben."""
-    ts = [threading.Thread(target=import_immich, args=(k, k == "links"), daemon=True) for k in _import_immich]
-    for t in ts:
-        t.start()
-    return ts
+    """Links im Voraus holen, damit die Prüfliste nicht wartet.
+    Beim Öffnen kommen sie frisch (album_links behält sie selbst 60 s), sonst fehlen eben geteilte Alben."""
+    t = threading.Thread(target=import_links, args=(True,), daemon=True)
+    t.start()
+    return t
 
 
 def contact_import(fresh=False, immich=True, opened=False):
@@ -6398,9 +6986,7 @@ def contact_import(fresh=False, immich=True, opened=False):
     persons, names, pics, codes = load_persons(), load_rcpt(), load_pics(), known_codes()
     links = faces = None
     if immich:
-        for t in import_warm() if opened else ():
-            t.join()
-        links, faces = import_immich("links"), import_immich("faces", fresh)
+        links, faces = import_links(opened), pgroup_names() if fresh else names_shown()
     count = code_album_counts(codes, persons, links)
     src = {"persons": persons, "names": names, "pics": pics, "pgroups": load_pgroups(), "faces": faces, "split": name_split,
            "codes": {c: {"label": person_label(c, x, names), "albums": count[c]} for c, x in codes.items()}}
@@ -6459,6 +7045,36 @@ def contact_import_apply(picks, who):
     return {**out, "backup": backup}
 
 
+def contact_to_group(cid):
+    """Kontakt in eine Personengruppe umwandeln: Codes, Links, Passwort, Zugang und Bild bleiben, der Kontakt verschwindet in allen
+    Marken. Ohne Sicherung keine Umwandlung. Antwort: {"group", "backup"}."""
+    with CONTACT_SMART.lock, _person_lock:
+        if not CONTACT_SMART.person(cid):
+            raise contactsmart.Missing("Kontakt nicht gefunden")
+        if CONTACT_BOOK.contact(cid) and CONTACT_BOOK.blocked(cid):  # eine Gruppe kennt keine Sperre, sie ginge still verloren
+            raise ValueError("Der Kontakt ist gesperrt. Bitte zuerst die Sperre aufheben.")
+        backup, full = contact_backup(), bool(CONTACT_BOOK.contact(cid))
+        g = CONTACT_SMART.to_group(cid)
+        codes = set(contact_codes(g["id"]))
+        persons = load_persons()
+        for code, r in persons.items():  # eine Gruppe hat keine Beziehungen
+            rel = r.get("rel") or {}
+            keep = {} if code in codes else {k: v for k, v in rel.items() if k not in codes}
+            if keep != rel:
+                r["rel"] = keep
+                if not keep:
+                    r.pop("rel")
+        save_persons(persons)
+        if full:
+            CONTACT_BOOK.delete_contact(cid)
+        CONTACT_SMART.ensure_pages(known_codes())
+        contact_mirror_group(g["id"])
+    if full:
+        CONTACT_HUB.changed()
+    protocol(f"Kontakt «{g['name']}» in eine Personengruppe umgewandelt, Sicherung {backup}")
+    return {"group": g["id"], "backup": backup}
+
+
 def contact_share_code(kind, ref):
     """Erstes Teilen: Code mit Übersicht /s/<Code> anlegen. Hat der Kontakt oder die Gruppe schon einen, gilt der."""
     with CONTACT_SMART.lock:
@@ -6488,7 +7104,17 @@ def contact_access(kind, ref, b):
     what, new = b.get("what"), b.get("do") == "new"
     if what == "page" and kind == "contact":
         page = CONTACT_SMART.get(ref).get("page") or {}
+        if b.get("do") == "release":  # Marke bestätigt den Widerruf nicht: nach 24 Stunden trotzdem öffnen
+            r = page.get("revoke") or {}
+            if not r.get("open") or time.time() - r["before"] < HP_RELEASE_SEC:
+                raise ValueError("Freigeben geht erst 24 Stunden nach «Link erneuern»")
+            CONTACT_SMART.set_page(ref, revoke=dict(r, released=True))
+            page_sync()
+            return "trotz offenem Widerruf freigegeben"
         CONTACT_SMART.set_page(ref, renew=new, **({} if new else access_fields(b, page)))
+        if new:
+            revoke_start(ref)
+        page_sync()
     elif what == "overview":
         rec = CONTACT_SMART.group(ref) if kind == "group" else CONTACT_SMART.get(ref)
         code = contact_code(rec.get("code"))
@@ -6533,7 +7159,7 @@ def contact_pic(b):
     """Profilbild aus der Anfrage: Titelbild einer Immich-Person oder ein eigenes Foto, beides leer = keines."""
     if b.get("person"):
         if check_id(b["person"]) not in known_people():
-            raise ValueError("Unbekannte Immich-Person")
+            raise people_missing()
         return {"person": b["person"]}
     return {"asset": check_id(b["asset"])} if b.get("asset") else {}
 
@@ -6541,7 +7167,7 @@ def contact_pic(b):
 def contact_face(cid, pid):
     """Immich-Gesicht verknüpfen (pid) oder lösen (""). Ohne Bild wird das Titelbild des Gesichts zum Profilbild."""
     if pid and check_id(pid) not in known_people():
-        raise ValueError("Unbekannte Immich-Person")
+        raise people_missing()
     r = CONTACT_SMART.set_face(cid, pid)
     if pid and not r.get("pic"):
         CONTACT_SMART.update(cid, pic={"person": pid})
@@ -6550,19 +7176,21 @@ def contact_face(cid, pid):
 def contact_sa(cid, def_id):
     """Personen-Smart-Album verknüpfen (höchstens eins) oder lösen (""); wie person_sa."""
     if def_id:
-        d, face = get_def(def_id), CONTACT_SMART.get(cid).get("face")
+        d, rec = get_def(def_id), CONTACT_SMART.get(cid)
+        face = rec.get("face")
         if not d:
             raise ValueError("Smart-Album nicht gefunden")
         if not face:
             raise ValueError("Zuerst eine Immich-Person verknüpfen")
-        if (d.get("type") or "person") != "person" or face not in (d.get("people") or []):
+        if def_id != rec.get("sa") and (formula_type(rule_tree(d), "person") != "person" or face not in (d.get("people") or [])):
             raise ValueError("Nur Smart-Alben vom Typ Person mit dieser Immich-Person")
     CONTACT_SMART.update(cid, sa=def_id)
 
 
 def contact_views(kind, ref):
     """Öffnungen für das Blade «Statistik»: pro Tag und Objekt eine Zeile, neueste zuerst. Objekte: Albumübersicht,
-    geteilte Alben und zugewiesene ZIP-Downloads und Upload-Bereiche (Aufrufe ihrer Seite).
+    geteilte Alben, zugewiesene ZIP-Downloads und Upload-Bereiche (Aufrufe ihrer Seite) und beim Kontakt die Links der Marken.
+    Marken ohne Tageswerte stehen mit Summe und letztem Aufruf in «sums», nicht erreichbare in «down».
     Die Zeilen aus den Gruppen eines Kontakts tragen «via» und zählen nicht zum Total: Den Link haben alle Mitglieder."""
     rec = CONTACT_SMART.group(ref) if kind == "group" else CONTACT_SMART.get(ref)
     if kind != "group" and not CONTACT_SMART.name(ref):
@@ -6572,7 +7200,7 @@ def contact_views(kind, ref):
         src += [(g.get("code"), g["name"], g["id"]) for g in CONTACT_SMART.groups() if ref in g["members"]]
     given = contact_links()
     codes, stored, persons, links = known_codes(), load_views(), load_persons(), {}
-    for x in api("GET", "/shared-links"):
+    for x in links_view():
         alb = x.get("album") or {}
         links.setdefault(slug_code(x.get("slug") or "", codes), {})[x["id"]] = (
             alb.get("id") or x.get("albumId") or x["id"], alb.get("albumName") or "")
@@ -6592,9 +7220,19 @@ def contact_views(kind, ref):
             if not via and e:
                 total, last = total + e.get("views", 0), max(last, e.get("last") or "")
                 since = min(x for x in (since, e.get("since") or "9") if x)
+    sums, down = [], []
+    for b in contact_grants(ref) if kind != "group" else []:
+        if not b["up"]:
+            down.append(b["name"])
+        for g in b["items"]:
+            for d, n in (g["days"] or {}).items():
+                rows[(d, ref, b["brand"], g["id"])] = {"date": d, "kind": b["brand"], "title": g["title"], "via": "", "views": n}
+            total, last = total + max(g["views"], sum((g["days"] or {}).values())), max(last, g["last"])
+            if g["days"] is None and g["views"]:
+                sums.append({"kind": b["brand"], "title": g["title"], "views": g["views"], "last": g["last"]})
     out = sorted(rows.values(), key=lambda r: (r["via"].casefold(), r["kind"] != "overview", r["title"].casefold()))
     out.sort(key=lambda r: r["date"], reverse=True)
-    return {"views": total, "last": last, "since": "" if since == "9" else since, "rows": out}
+    return {"views": total, "last": last, "since": "" if since == "9" else since, "rows": out, "sums": sums, "down": down}
 
 
 def contact_links():
@@ -6624,6 +7262,7 @@ def contact_assign(key, title, ref):
 def contact_smart_view():
     """Smart-Daten aller Kontakte, unvollständige Kontakte und Gruppen für die Oberfläche."""
     codes, uses, persons = known_codes(), pgroup_uses(), load_persons()
+    CONTACT_SMART.ensure_all()
     CONTACT_SMART.ensure_pages(codes)
     v, given, more = CONTACT_SMART.view(), contact_links(), {}
     for code, ref in CONTACT_SMART.owners().items():  # weitere Codes aus «Personen», ihre Links gelten weiter
@@ -6642,9 +7281,9 @@ def contact_smart_view():
         overview(r)
         r["links"] = given.get(cid, [])
         page = r.pop("page", None)
-        if page:  # Adresse ohne Schlüssel: Die Seite gibt es noch nicht, bis dahin verlässt er den Server nicht
-            r["pageUrl"] = f"{SHARE_URL}/p/{page['id']}/"
-            r["pg"] = {"url": r["pageUrl"], "state": access_state(page), "until": page.get("until") or ""}
+        if page:  # Adresse ohne Schlüssel; die ganze holt die Oberfläche erst beim Klick
+            r["pg"] = page_admin(cid, page)
+            r["pageUrl"] = r["pg"]["url"]
         r["picUrl"] = pic_url(r.get("pic") or {})
         if r.get("code") not in codes:
             r.pop("code", None)
@@ -6696,6 +7335,8 @@ def contact_watch():
             r = CONTACT_BOOK.expire()
             CONTACT_SMART.sweep()
             CONTACT_SMART.ensure_pages()
+            page_sync()
+            revoke_run()
             if r["expired"]:
                 log(f"contacts: {r['expired']} abgelaufen")
                 CONTACT_HUB.changed()
@@ -6704,6 +7345,808 @@ def contact_watch():
         time.sleep(3600)
 
 BRAND_LABELS = {"smart": "Smart-Album", "mosaik": "Mosaik", "collage": "Collage", "reels": "Reels", "timelapse": "Face-Timelapse", "puzzle": "Puzzle", "booklet": "Booklet", "duplicates": "Duplicates", "fold-image": "Fold-Image"}
+
+# ------------------------------------------------------------------ Persönliche Homepage /p/
+HP_FILE = os.path.join(DATA_DIR, "homepage.json")  # Einstellungen: Adressen von Event Tesserae (events) und Antragsformular (apply)
+HP_GRANTS_SEC = 30  # so lange gelten die Einladungen eines Kontakts aus dem Speicher (Seite, Bilder, Weiterleitungen)
+HP_RELEASE_SEC = 86400  # so lange nach «Link erneuern» sperrt eine Marke, die den Widerruf nicht bestätigt
+_hp_lock, _hp_grants, _hp_mail_lock, _hp_revoke_lock = threading.Lock(), {}, threading.Lock(), threading.Lock()
+
+
+def _hp_urls():
+    try:
+        with open(HP_FILE, encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def events_url():
+    return _http_url(_hp_urls().get("events"))
+
+
+def apply_url():
+    """Adresse des Antragsformulars von Event Tesserae (/antrag) für die Zeile «Event» der rechten Spalte."""
+    return _http_url(_hp_urls().get("apply"))
+
+
+def _set_hp_url(key, v, what):
+    v = v.strip() if isinstance(v, str) else ""
+    if v and (len(v) > 300 or not _http_url(v)):
+        raise ValueError(f"{what}: Adresse muss mit http:// oder https:// beginnen")
+    with _hp_lock:
+        d = {**_hp_urls(), key: v}
+        tmp = HP_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(tmp, HP_FILE)
+    act(f"Einstellungen: Adresse {'geändert' if v else 'entfernt'} ({what})")
+
+
+def set_events_url(v):
+    _set_hp_url("events", v, "Event Tesserae")
+
+
+def set_apply_url(v):
+    _set_hp_url("apply", v, "Antragsformular")
+
+
+def page_state(cid, page):
+    """Zustand der Homepage: on, off, exp, lock (Kontakt gesperrt) oder revoke (neuer Link, Marken noch nicht alle bestätigt)."""
+    if CONTACT_BOOK.contact(cid) and CONTACT_BOOK.blocked(cid):
+        return "lock"
+    r = page.get("revoke") or {}
+    return "revoke" if r.get("open") and not r.get("released") else access_state(page)
+
+
+def page_url(page):
+    """Ganze Adresse mit Schlüssel: nur für die Mail, den Klick in der Verwaltung und den Abruf der Marken, nie protokollieren."""
+    return f"{SHARE_URL}/p/{page['id']}/#{page['key']}"
+
+
+def page_sync():
+    """Feld page im Adressbuch nachführen: Link-ID und Adresse, solange die Homepage offen ist, sonst leer. Nie der Schlüssel."""
+    changed = False
+    for cid, page in CONTACT_SMART.pages().items():
+        rec = CONTACT_BOOK.contact(cid)
+        if not rec:
+            continue
+        lid, old = page["id"] if page_state(cid, page) in ("on", "lock") else "", rec.get("page") or {}
+        if (old.get("id") or "") == lid and (not lid or old.get("origin") == SHARE_URL):
+            continue
+        try:
+            CONTACT_BOOK.set_page(cid, lid, SHARE_URL)
+            changed = True
+        except (KeyError, ValueError) as e:
+            log(f"Homepage: Abgleich nicht möglich ({type(e).__name__})")
+    if changed:
+        CONTACT_HUB.changed()
+
+
+def code_contact(code):
+    """Kontakt-ID hinter einem Code der Übersicht (auch vorgemerkt), None bei Gruppen und Codes ohne Kontakt."""
+    ref = CONTACT_SMART.owners().get(code)
+    if not ref:
+        hit = CONTACT_SMART.spare(code)
+        ref = hit[1] if hit and hit[0] == "contact" else None
+    return ref if ref and CONTACT_SMART.person(ref) else None
+
+
+def code_locked(code):
+    """Gesperrter Kontakt: auch seine Albumübersicht ist zu."""
+    cid = code_contact(code)
+    return bool(cid and CONTACT_BOOK.contact(cid) and CONTACT_BOOK.blocked(cid))
+
+
+def hp_grants(cid):
+    """({Marke: Einladungen}, [Namen der Marken ohne Antwort]) eines Kontakts mit E-Mail, kurz gemerkt."""
+    if not SHARES_ON or not (CONTACT_BOOK.contact(cid) or {}).get("email"):
+        return {}, []
+    with _hp_lock:
+        for k in [k for k, v in _hp_grants.items() if v[0] < time.time() - HP_GRANTS_SEC]:
+            del _hp_grants[k]
+        if cid in _hp_grants:
+            return _hp_grants[cid][1]
+    svcs, res = [s for s in family.load_register(FAMILY.path) if s["id"] in GRANT_SOURCES], {}
+    threads = [threading.Thread(target=lambda s=s: res.__setitem__(s["id"], raw_grants(s, cid)), daemon=True) for s in svcs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(SHARES_TIMEOUT + 1)
+    items = {b: [dict(g, title=g.get("title") or g.get("bookletName") or "") for g in v] for b, v in res.items() if v}
+    out = items, [s["name"] for s in svcs if res.get(s["id"]) is None]
+    with _hp_lock:
+        _hp_grants[cid] = (time.time(), out)
+    return out
+
+
+def hp_rows(code, is_open, groups):
+    """Sichtbare Alben einer Homepage als [(Titel, Link, [Gruppen], Angaben zum Link)], ohne gesperrte («Gültig ab»)."""
+    meta = {x["slug"]: x for x in album_links()}
+    own = (code_albums(code) or {}).get("albums") or [] if is_open else []
+    rows = [(t, sl, frm, meta.get(sl, {})) for t, sl, frm in overview_albums(own, groups)]
+    rows = [r for r in rows if not r[3].get("from")]
+    rows.sort(key=lambda r: r[3].get("end") or "", reverse=True)
+    rows.sort(key=lambda r: bool(r[2]))  # direkt geteilte zuerst, darin die neusten
+    return rows
+
+
+def hp_albums(cid):
+    """Foto-Alben der Homepage: eigene und die offener Gruppen, jedes einmal. Wie auf /s/, nur ohne gesperrte («Gültig ab»)."""
+    rec = CONTACT_SMART.get(cid)
+    code = contact_code(rec.get("code")) or rec.get("spare") or ""
+    if not code:
+        return {"count": 0, "items": []}
+    persons = load_persons()
+    me, url = person_rec(code), ov_url(code, persons)
+    is_open = not me.get("off") and access_state(me.get("ov") or {}) == "on"
+    if is_open and me.get("pw"):
+        return {"count": 0, "items": [], "locked": url}  # weder Titel noch Bilder, auch nicht die der Gruppen
+    groups, items = overview_groups(code), []
+    for t, sl, frm, m in hp_rows(code, is_open, groups):
+        q = urllib.parse.quote(sl)
+        it = {"name": t, "url": f"{SHARE_URL}/s/{q}"}
+        if m.get("thumb") and not m.get("password"):
+            it["thumb"] = f"{SHARE_URL}/api/assets/{urllib.parse.quote(m['thumb'])}/thumbnail?slug={q}"
+        if frm:
+            it["group"] = ", ".join(g["name"] for g in frm)
+        items.append(it)
+    out = {"count": len(items), "items": items, "groups": [{"name": g["name"], "url": g["url"]} for g in groups if g["lock"]]}
+    if is_open:
+        out["more"] = url
+    return out
+
+
+def hp_wishes(cid):
+    """{Marke: erster Wunsch} für «Anfragen»; leer ohne E-Mail. Marken ohne Antwort fehlen."""
+    if not (CONTACT_BOOK.contact(cid) or {}).get("email"):
+        return {}
+    down = set(hp_grants(cid)[1])
+    brands = [s["id"] for s in family.load_register(FAMILY.path) if s["id"] != CONTACT_BOOK.brand and s["name"] not in down] if FAMILY_ON else []
+    return {b: next(iter(w)) for b, w in CONTACT_WISHES.view(brands).items() if w}
+
+
+def hp_view(cid, page):
+    """Alles für die Startseite der Homepage. Enthält nie den Schlüssel und keine Adressen der Marken."""
+    p, base = CONTACT_SMART.person(cid) or {}, pp.own_path("", page["id"])
+    grants, down = hp_grants(cid)
+    rec = CONTACT_SMART.get(cid)
+    asked = CONTACT_BOOK.requests(state="open", contact=cid) if p.get("email") else []
+    last = asked[0] if asked else None
+    out = {"first": p.get("first") or "", "initials": homepage.initials(p.get("first"), p.get("last")),
+           "lang": "en" if p.get("lang") == "en" else "de", "info_seen": bool(page.get("info")),
+           "albums": hp_albums(cid), "invites": pp.invites(base, grants, time.time()),
+           "events": {"url": events_url()} if events_url() else None, "greet": pp.greet(KIOSK_PROMO.read()),
+           "requests": [{"brand": b, "name": BRAND_LABELS.get(b, b)} for b in hp_wishes(cid)],
+           "request": {"brand": last["brand"], "name": last.get("reason") or BRAND_LABELS.get(last["brand"], last["brand"])} if last else None,
+           "unreachable": down}
+    out["side"] = pp.side(out["greet"], out["requests"], [{"brand": r["brand"], "name": r.get("reason") or BRAND_LABELS.get(r["brand"], r["brand"])}
+                                                          for r in asked], apply_url())
+    fold = next((r for r in asked if r["brand"] == ownphotos.FOLD), None)
+    if fold and fold.get("wish") == ownphotos.FOLD_WISH:  # Rätselheft: Titel und Anzahl statt des Wunschtexts
+        par = fold.get("params") or {}
+        for row in out["side"]:
+            if row["id"] == ownphotos.FOLD and row.get("open"):
+                row["open"].update(title=par.get("title") or "", count=int(par["count"]) if str(par.get("count") or "").isdigit() else 0)
+    out["make"] = own_brands(cid)
+    out["made"] = [dict(w, thumb=base + "made/" + w.pop("id")) for w in OWN_PHOTOS.works(cid)]
+    if pic_url(rec.get("pic") or {}):
+        out["photo"] = base + "photo"
+    return out
+
+
+def hp_data(cid, page):
+    """«Meine Daten»: Angaben und Verlauf des Kontakts."""
+    p = CONTACT_SMART.person(cid) or {}
+    hist = [{"t": page.get("created") or 0, "what": "created"}]
+    if page.get("info"):
+        hist.append({"t": page["info"], "what": "info"})
+    hist += [{"t": t, "what": "mail"} for t in page.get("mails") or []]
+    if CONTACT_BOOK.contact(cid):
+        hist += [{"t": r.get("created") or 0, "what": "request", "title": r.get("reason") or BRAND_LABELS.get(r["brand"], r["brand"])}
+                 for r in CONTACT_BOOK.requests(contact=cid)]
+    return {"person": {k: p.get(k) or "" for k in ("first", "last", "email", "phone", "lang")},
+            "history": sorted(hist, key=lambda h: -h["t"])}
+
+
+def hp_request(cid, b):
+    """Anfrage an eine Marke. Antwort: Fehlercode oder "". Pro Marke höchstens eine offene."""
+    name, brand = " ".join(str(b.get("name") or "").split())[:200], str(b.get("brand") or "")
+    if not name:
+        return "reqName"
+    wish = hp_wishes(cid).get(brand)
+    if not wish:
+        return "reqBrand"
+    with _hp_mail_lock:
+        if CONTACT_BOOK.open_request(cid, brand):
+            return "reqOpen"
+        CONTACT_BOOK.add_request(cid, wish, reason=name, brand=brand)
+    CONTACT_HUB.changed()
+    act(f"Homepage: Anfrage von {CONTACT_SMART.name(cid)} an {BRAND_LABELS.get(brand, brand)}")
+    return ""
+
+
+# ------------------------------------------------- «Etwas daraus machen» (1.0.257): eigene Fotos an Puzzle, Collage und Fold-Image
+OWN_PHOTOS = ownphotos.Store(DATA_DIR)
+OWN_ALL = "*"  # Freischaltung für die ganze Übersicht statt für ein Album
+OWN_THUMB_SEC = 3600
+_own_ok, _own_ok_lock = {}, threading.Lock()  # Vorgang -> bis wann die zweite Prüfung gilt (24 Bilder = eine Prüfung)
+
+
+def own_kiosks():
+    """{Marke: Kiosk}, an die Gäste Fotos geben können: angeschlossen, erreichbar, mit Kiosk-URL und passender Version."""
+    out = {}
+    for k in KIOSKS.public():
+        if (k["type"] in ("puzzle", "collage") and k["type"] not in out and not k["paused"] and k["status"] == "online"
+                and ownphotos.origin(k["publicUrl"]) and ownphotos.version_ok(k["type"], k.get("version"))):
+            out[k["type"]] = k
+    return out
+
+
+def own_fold(cid):
+    """Kann dieser Kontakt Fotos an Fold-Image geben? Nur mit E-Mail und wenn die Marke diese Anfrage kennt."""
+    brand = ownphotos.FOLD
+    return bool(FAMILY_ON and brand in hp_wishes(cid) and ownphotos.FOLD_WISH in (CONTACT_WISHES.view([brand]).get(brand) or {}))
+
+
+def own_brands(cid):
+    have = own_kiosks()
+    return [b for b in ("puzzle", "collage") if b in have] + ([ownphotos.FOLD] if own_fold(cid) else [])
+
+
+def own_form_origins():
+    """Kiosk-Adressen für form-action der Homepage, auch gerade nicht erreichbarer Kioske."""
+    urls = [k["publicUrl"] for k in KIOSKS.public() if k["type"] in ("puzzle", "collage") and not k["paused"]]
+    return sorted({"https://" + urllib.parse.urlsplit(u).netloc for u in urls if ownphotos.origin(u)})
+
+
+def own_unlock(cid, slug, pw):
+    """(Name, Wert) der Freischaltung nach richtigem Passwort. Neues Passwort = anderer Wert, die alte gilt nicht mehr."""
+    sig = hmac.new(ov_secret(), "\0".join(("own", cid, slug, pw)).encode(), hashlib.sha256).hexdigest()[:40]
+    return "ow" + hashlib.sha256(slug.encode()).hexdigest()[:12], sig
+
+
+def own_open(cid, slug, pw, have):
+    name, val = own_unlock(cid, slug, pw)
+    return hmac.compare_digest(str(have.get(name) or "").encode(), val.encode())
+
+
+def own_link_pw(slug):
+    """Passwort eines Album-Links, frisch aus Immich. Bleibt im Server."""
+    return next((x.get("password") or "" for x in api("GET", "/shared-links") if x.get("slug") == slug), "")
+
+
+def own_page_on(cid):
+    page = CONTACT_SMART.get(cid).get("page")
+    return bool(page and CONTACT_SMART.person(cid) and page_state(cid, page) == "on")
+
+
+def own_albums(cid, have, fresh=False):
+    """Alben zum Auswählen: [{slug, albumId, name, locked}] oder None, wenn zuerst das Passwort der Übersicht nötig ist.
+    have: Freischaltungen (Cookies der Sitzung oder die im Ticket gemerkten)."""
+    rec = CONTACT_SMART.get(cid)
+    code = contact_code(rec.get("code")) or rec.get("spare") or ""
+    if not code or not own_page_on(cid):
+        return []
+    if fresh:
+        album_links(fresh=True)
+    me = person_rec(code)
+    is_open = not me.get("off") and access_state(me.get("ov") or {}) == "on"
+    if is_open and me.get("pw") and not own_open(cid, OWN_ALL, me["pw"], have):
+        return None
+    off, seen, out, pws = OWN_PHOTOS.off(), set(), [], None
+    for t, sl, _frm, m in hp_rows(code, is_open, overview_groups(code)):
+        aid = m.get("albumId")
+        if not aid or aid in off or aid in seen:
+            continue
+        seen.add(aid)
+        locked = bool(m.get("password"))
+        if locked and own_unlock(cid, sl, "")[0] in have:
+            if pws is None:
+                pws = {x.get("slug"): x.get("password") or "" for x in api("GET", "/shared-links")}
+            locked = not (pws.get(sl) and own_open(cid, sl, pws[sl], have))
+        out.append({"slug": sl, "albumId": aid, "name": t, "locked": locked})
+    return out
+
+
+def own_filter(album_id):
+    return {"albumIds": {"any": [check_id(album_id)]}, "type": {"eq": "IMAGE"}}  # keine Videos
+
+
+def own_has(album_id, ids):
+    """Sind alle diese Fotos im Album? Fragt nur nach ihnen: Alle IDs eines grossen Albums zu laden dauert länger, als ein Kiosk wartet."""
+    return ids <= search_ids(dict(own_filter(album_id), **{"or": [{"id": {"eq": check_id(i)}} for i in sorted(ids)]}))
+
+
+def own_check(cid, photos, have):
+    """Darf dieser Kontakt genau diese Fotos weitergeben? Immer mit frischem Stand aus Immich."""
+    albums = {a["slug"]: a for a in own_albums(cid, have, fresh=True) or [] if not a["locked"]}
+    want = {}
+    for slug, pid in photos:
+        want.setdefault(slug, set()).add(pid)
+    return bool(want) and all(s in albums and own_has(albums[s]["albumId"], ids) for s, ids in want.items())
+
+
+def own_recheck(rec):
+    """Zweite Prüfung beim Einlösen. Fehler in Immich gelten als «nein»."""
+    try:
+        return own_check(rec["cid"], rec["photos"], rec.get("unlock") or {})
+    except (ImmichError, ValueError, KeyError) as e:
+        log(f"Eigene Fotos: Prüfung nicht möglich ({type(e).__name__})")
+        return False
+
+
+def own_selection(b, brand):
+    """Auswahl aus der Anfrage: {"photos": [[Link, Foto], …]} in der Reihenfolge des Gastes, sonst None."""
+    rows, (lo, hi) = b.get("photos"), ownphotos.COUNTS[brand]
+    if not isinstance(rows, list) or not lo <= len(rows) <= hi:
+        return None
+    out = []
+    for r in rows:
+        if not (isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r) and re.match(r"^[0-9a-fA-F-]{36}$", r[1])):
+            return None
+        out.append(r)
+    return out if len({r[1] for r in out}) == len(out) else None
+
+
+def own_start(cid, b, have):
+    """Fotos an einen Kiosk geben → (Fehlercode, Antwort). Das Ticket steht nur in dieser Antwort, nie im Protokoll."""
+    brand = b.get("brand")
+    kiosk = own_kiosks().get(brand) if isinstance(brand, str) else None
+    photos = own_selection(b, brand) if kiosk else None
+    if not photos or not own_check(cid, photos, have):
+        return "failed", None
+    used = {n: have[n] for n in [own_unlock(cid, s, "")[0] for s in {p[0] for p in photos} | {OWN_ALL}] if n in have}
+    try:
+        ticket, track = OWN_PHOTOS.issue(cid, kiosk["id"], brand, photos, used, "en" if b.get("lang") == "en" else "de")
+    except ownphotos.Busy:
+        return "busy", None
+    act(f"Homepage: {CONTACT_SMART.name(cid)} gibt {len(photos)} Foto(s) an {BRAND_LABELS[brand]}")
+    return "", {"action": kiosk["publicUrl"].rstrip("/") + "/from-hub", "ticket": ticket, "track": track}
+
+
+def own_wish(cid, b, have):
+    """Rätselheft anfragen → Fehlercode oder "". Fold-Image holt die Fotos erst nach der Freigabe."""
+    brand = ownphotos.FOLD
+    photos = own_selection(b, brand) if own_fold(cid) else None
+    if not photos or not own_check(cid, photos, have):
+        return "failed"
+    title, text = (" ".join(str(b.get(k) or "").split())[:n] for k, n in (("name", 100), ("wish", 180)))
+    if not title:
+        return "reqTitle"
+    with _hp_mail_lock:
+        if CONTACT_BOOK.open_request(cid, brand):
+            return "reqOpen"
+        used = {n: have[n] for n in [own_unlock(cid, s, "")[0] for s in {p[0] for p in photos} | {OWN_ALL}] if n in have}
+        try:
+            case = OWN_PHOTOS.wish(cid, photos, used)
+        except ownphotos.Busy:
+            return "busy"
+        try:
+            CONTACT_BOOK.add_request(cid, ownphotos.FOLD_WISH, params={"case": case, "count": str(len(photos)), "title": title},
+                                     reason=text or title, brand=brand)
+        except Exception:
+            OWN_PHOTOS.drop(case)
+            raise
+    CONTACT_HUB.changed()
+    act(f"Homepage: Anfrage von {CONTACT_SMART.name(cid)} an {BRAND_LABELS[brand]} mit {len(photos)} Foto(s)")
+    return ""
+
+
+def own_photos_page(cid, slug, cursor, have):
+    """Eine Seite Fotos eines Albums mit unterschriebenen Vorschau-Pfaden, None = nicht erlaubt."""
+    a = next((x for x in own_albums(cid, have) or [] if x["slug"] == slug and not x["locked"]), None)
+    if not a:
+        return None
+    body = {"filter": own_filter(a["albumId"]), "size": 120, "withExif": False}
+    if cursor:
+        body["cursor"] = cursor
+    r = api("POST", "/search/metadata", body).get("assets", {})
+    return {"items": [{"id": x["id"], "thumb": f"make/{x['id']}/{own_thumb_sig(cid, x['id'])}"} for x in r.get("items", [])],
+            "next": r.get("nextCursor")}
+
+
+def own_thumb_sig(cid, pid, until=0):
+    until = until or int(time.time()) // OWN_THUMB_SEC * OWN_THUMB_SEC + 2 * OWN_THUMB_SEC
+    sig = hmac.new(ov_secret(), f"ownthumb\0{cid}\0{pid}\0{until}".encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{until}-{sig}"
+
+
+def own_thumb(cid, pid, sig):
+    """Vorschaubild, nur mit gültiger Unterschrift aus own_photos_page."""
+    m = re.match(r"^(\d{10})-[0-9a-f]{32}$", sig)
+    if not m or int(m[1]) < time.time() or not hmac.compare_digest(sig, own_thumb_sig(cid, pid, int(m[1]))):
+        return None
+    try:
+        return api("GET", f"/assets/{check_id(pid)}/thumbnail?size=thumbnail", raw=True)
+    except (ImmichError, ValueError):
+        return None
+
+
+def own_image(pid):
+    """Bild für Kiosk oder Fold-Image, verkleinert und ohne Angaben zu Ort und Kamera. Rohdaten kann Pillow nicht lesen: dann die Vorschau."""
+    if not previews.load_pil(PREVIEW.pylib, PREVIEW.install, log):
+        raise RuntimeError("Pillow fehlt")
+    from PIL import Image, ImageOps
+    for path in ("original", "thumbnail?size=preview"):
+        try:
+            return ownphotos.plain_image(api("GET", f"/assets/{check_id(pid)}/{path}", raw=True)[0], Image, ImageOps)
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+            continue
+    raise RuntimeError("Bild nicht lesbar")
+
+
+def own_case_ok(case, rec):
+    """Rechte vor dem Abholen durch Fold-Image nochmals prüfen, für alle Bilder eines Vorgangs einmal pro Minute."""
+    with _own_ok_lock:
+        if _own_ok.get(case, 0) > time.time():
+            return True
+    if not own_recheck(rec):
+        return False
+    with _own_ok_lock:
+        for k in [k for k, t in _own_ok.items() if t < time.time()]:
+            del _own_ok[k]
+        _own_ok[case] = time.time() + 60
+    return True
+
+
+def own_pil():
+    if not previews.load_pil(PREVIEW.pylib, PREVIEW.install, log):
+        return None
+    from PIL import Image
+    return Image
+
+
+def own_clean():
+    """Job: Abgelaufenes, abgelehnte Anfragen und Vorgänge gelöschter Kontakte weg."""
+    for r in CONTACT_BOOK.requests(brand=ownphotos.FOLD):
+        case = (r.get("params") or {}).get("case")
+        if case and r.get("state") == "rejected":
+            OWN_PHOTOS.drop(case)
+    for cid in OWN_PHOTOS.contacts():
+        if not CONTACT_SMART.person(cid):
+            OWN_PHOTOS.forget(cid)
+    return {"removed": OWN_PHOTOS.clean()}
+
+
+def hp_grant(cid, brand, gid):
+    """(Dienst, Einladung) nur, wenn die Marke sie diesem Kontakt zuordnet, sonst (None, None)."""
+    g = next((x for x in hp_grants(cid)[0].get(brand) or [] if str(x.get("id")) == gid), None)
+    svc = g and next((s for s in family.load_register(FAMILY.path) if s["id"] == brand), None)
+    return (svc, g) if svc else (None, None)
+
+
+def hp_go(cid, brand, gid):
+    """(Adresse, "") der Einladung frisch bei der Marke, sonst ("", Hinweis). Sie enthält den Schlüssel: nie merken oder protokollieren."""
+    svc, _g = hp_grant(cid, brand, gid)
+    if not svc:
+        down = hp_grants(cid)[1]
+        return "", "away" if any(s["id"] == brand and s["name"] in down for s in family.load_register(FAMILY.path)) else "gone"
+    url = svc["url"].rstrip("/") + pp.GRANT_LINK_PATH.format(gid=gid) + "?contact=" + urllib.parse.quote(cid, safe="")
+    code, body, _ms, _err = hubmod.fetch_json(url, SMART_HUB_API_KEY, timeout=SHARES_TIMEOUT)
+    links = urllib.parse.urlsplit(SHARE_URL).netloc  # dort liegen die Gast-Links der Marken, nur https und genau dieser Host
+    url = (pp.link_answer(body, svc["url"]) or (pp.link_answer(body, "https://" + links) if links else None)) if code == 200 else None
+    return (url, "") if url else ("", "away")  # auch 404: die Marke kennt den Weg vielleicht noch nicht
+
+
+def hp_thumb(cid, brand, gid):
+    """(Bytes, Typ) des Vorschaubilds einer Einladung, None = keines. Der Pfad kommt von der Marke, die Adresse aus family.json."""
+    svc, g = hp_grant(cid, brand, gid)
+    path = (g or {}).get("thumb")
+    if not isinstance(path, str) or not re.match(r"^/[^/\\\s][^\\\s]*$", path):
+        return None
+    req = urllib.request.Request(svc["url"].rstrip("/") + path, headers={"Authorization": f"Bearer {SMART_HUB_API_KEY}"})
+    try:
+        with urllib.request.urlopen(req, timeout=SHARES_TIMEOUT) as r:
+            ctype, data = r.headers.get_content_type(), r.read(5 * 1024 * 1024 + 1)
+    except Exception:  # noqa: BLE001  Netz, 404: die Kachel zeigt ihren Platzhalter
+        return None
+    return (data, ctype) if ctype in ("image/jpeg", "image/png", "image/webp", "image/gif") and len(data) <= 5 * 1024 * 1024 else None
+
+
+def hp_can_mail(cid):
+    """Seite des Kontakts, wenn der Link per Mail gehen kann, sonst None."""
+    return CONTACT_SMART.get(cid)["page"] if cid and not hp_mail_missing(cid) else None
+
+
+def hp_mail_missing(cid):
+    """Warum der Link nicht per Mail gehen kann (Text für die Verwaltung), leer = geht. Nennt Einstellungen nur beim Namen, nie ihren Wert."""
+    page = CONTACT_SMART.get(cid).get("page")
+    if not page or page_state(cid, page) != "on":
+        return "Die persönliche Homepage ist nicht offen. Zuerst aktivieren oder die Gültigkeit prüfen."
+    if not (CONTACT_BOOK.contact(cid) or {}).get("email"):
+        return "Beim Kontakt fehlt die E-Mail-Adresse."
+    st = mailer.status()
+    if st["configured"]:
+        return ""
+    # Ein Punkt beginnt mit dem Namen der Einstellung; beim Passwort ohne Benutzer fehlt der Benutzer
+    names = ["SMTP_USER" if p.startswith("SMTP_PASSWORD") else p.split(" ", 1)[0] for p in st.get("problems") or []]
+    return "Der Mailversand ist nicht eingerichtet. Fehlt oder stimmt nicht: " + ", ".join(names or ["SMTP_HOST"])
+
+
+def hp_mail(cid, limit=True):
+    """Link zur Homepage an die hinterlegte E-Mail-Adresse. False = nicht möglich oder Grenze erreicht. MailError vom Mailserver."""
+    with _hp_mail_lock:
+        page = hp_can_mail(cid)
+        if not page:
+            return False
+        ok, sent = homepage.mail_allowed(page.get("mails"), int(time.time()))
+        if limit and not ok:
+            return False
+        CONTACT_SMART.set_page(cid, mails=sent + [int(time.time())])  # vor dem Senden: auch Fehlversuche zählen
+    c = CONTACT_BOOK.contact(cid)
+    mailer.send(c["email"], *homepage.mail(c.get("first") or "", page_url(page), c.get("lang")))
+    act(f"Homepage: Link an {CONTACT_SMART.name(cid)} geschickt")
+    return True
+
+
+def hp_mail_quiet(cid):
+    try:
+        hp_mail(cid)
+    except Exception as e:  # noqa: BLE001  Der Besucher sieht immer dieselbe Antwort
+        log(f"Homepage: Mail nicht geschickt ({type(e).__name__})")
+
+
+def hp_delete(cid):
+    """«Alles löschen»: Kontakt in allen Marken weg (Grabstein), Fotos und geteilte Alben bleiben."""
+    name = CONTACT_SMART.name(cid)
+    OWN_PHOTOS.forget(cid)
+    if CONTACT_BOOK.contact(cid):
+        CONTACT_BOOK.delete_contact(cid)
+    else:
+        codes = contact_codes(cid)
+        CONTACT_SMART.delete_incomplete(cid)
+        contact_unlink_code(*codes or [""])
+    CONTACT_HUB.changed()
+    act(f"Homepage: {name} hat die eigenen Daten gelöscht")
+
+
+def revoke_start(cid):
+    """Nach «Link erneuern»: Marken, die den alten Link kennen können, müssen ihn sperren. Bis dahin bleibt die neue Seite zu."""
+    if not CONTACT_BOOK.contact(cid):
+        return
+    brands = [s["brand"] for s in contact_sync_view() if s["key"] and s["on"] and (s["url"] or s["public"])]
+    CONTACT_SMART.set_page(cid, revoke={"before": int(time.time()), "open": brands} if brands else None)
+    if brands:
+        threading.Thread(target=revoke_run, args=(cid,), daemon=True).start()
+
+
+def revoke_run(only=None):
+    """Offene Widerrufe schicken; 200 oder 404 (Marke kennt es nicht) bestätigt. Stündlich wiederholt, mehrfach unschädlich."""
+    with _hp_revoke_lock:
+        urls = {s["brand"]: s["url"] or s["public"] for s in contact_sync_view()}
+        for cid, page in CONTACT_SMART.pages().items():
+            r = page.get("revoke") or {}
+            if only and cid != only or not r.get("open"):
+                continue
+            left = []
+            for b in r["open"]:
+                code = 404 if b not in urls else hubmod.fetch_json(
+                    urls[b].rstrip("/") + pp.REVOKE_PATH.format(cid=cid), CONTACT_HUB.key(b), "POST", {"before": r["before"]}, SHARES_TIMEOUT)[0]
+                if code not in (200, 404):
+                    left.append(b)
+            now = (CONTACT_SMART.get(cid).get("page") or {}).get("revoke") or {}
+            if now.get("before") == r["before"]:  # inzwischen nochmals erneuert: der neue Lauf zählt
+                CONTACT_SMART.set_page(cid, revoke=dict(now, open=left) if left else None)
+    page_sync()
+
+
+def page_admin(cid, page):
+    """Homepage für die Verwaltung, ohne Schlüssel."""
+    r = page.get("revoke") or {}
+    return {"url": f"{SHARE_URL}/p/{page['id']}/", "state": access_state(page), "until": page.get("until") or "",
+            "revoke": {"open": [BRAND_LABELS.get(b, b) for b in r["open"]], "released": bool(r.get("released")),
+                       "can": time.time() - r["before"] >= HP_RELEASE_SEC} if r.get("open") else None}
+
+
+HP_HINTS = {  # Zustand → (Code, Grund, Titel und Text DE, EN)
+    "lock": (403, "gesperrt", ("Zugang gesperrt", "Dein Zugang ist gesperrt. Bitte melde dich bei der Person, die ihn dir gegeben hat."),
+             ("Access blocked", "Your access is blocked. Please contact the person who gave it to you.")),
+    "off": (403, "nicht-aktiv", ("Im Moment nicht verfügbar", "Diese Homepage ist im Moment nicht aktiv."),
+            ("Not available right now", "This homepage is not active right now.")),
+    "exp": (403, "abgelaufen", ("Abgelaufen", "Diese Homepage ist abgelaufen."), ("Expired", "This homepage has expired.")),
+    "revoke": (503, "nicht-aktiv", ("Gleich so weit", "Dein neuer Link wird gerade eingerichtet. Bitte versuch es später nochmals."),
+               ("Almost ready", "Your new link is being set up. Please try again later.")),
+    "away": (503, "nicht-aktiv", ("Gerade nicht erreichbar", "Das lässt sich im Moment nicht öffnen. Bitte versuch es später nochmals."),
+             ("Not reachable right now", "This cannot be opened at the moment. Please try again later.")),
+    "gone": (404, "ungueltig", ("Nicht gefunden", "Dieser Link ist nicht (mehr) gültig."), ("Not found", "This link is not valid (any more)."))}
+
+
+class HomepageRoutes:
+    """/p/<Link-ID>/ auf dem öffentlichen Port, Teil von LinkHandler. Der Schlüssel kommt nur einmal, im Körper von auth."""
+
+    def same_origin(self):
+        o = self.headers.get("Origin")
+        own = {self.headers.get("Host") or "", self.headers.get("X-Forwarded-Host") or "",
+               urllib.parse.urlparse(SHARE_URL).netloc, urllib.parse.urlparse(PUBLIC_URL).netloc} - {""}
+        return not o or urllib.parse.urlparse(o).netloc in own
+
+    def hp_hint(self, state):
+        code, grund, de, en = HP_HINTS[state]
+        lang = auth_lang(self.headers)
+        t, b = en if lang == "en" else de
+        return self.reply(code, hint_html(t, f"<p>{b}</p>", grund, lang), csp=WAIT_CSP)
+
+    def hp_err(self, code, err):
+        return self.jsend(code, {"error": homepage.TEXTS["de"]["srv." + err], "error_code": err})
+
+    def hp_key(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == pp.COOKIE:
+                return v
+        return ""
+
+    def hp_file(self, name):
+        f = homepage.static(name)
+        if not f:
+            return self.reply(404, PAGE.format(title="Nicht gefunden", body=""))
+        self.send_response(200)
+        for k, v in {"Content-Type": f[1], "Content-Length": str(len(f[0])), "Cache-Control": "public, max-age=3600",
+                     "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow"}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(f[0])
+
+    def hp_get(self, rest, ip):
+        if len(rest) == 1 and rest[0] == "geloescht":
+            en = auth_lang(self.headers) == "en"
+            return self.reply(200, card_html("en" if en else "de", "Deleted" if en else "Gelöscht",
+                              "<p>Your details have been deleted.</p>" if en else "<p>Deine Angaben sind gelöscht.</p>"), csp=WAIT_CSP)
+        if len(rest) == 1 and rest[0] in homepage.STATIC:
+            return self.hp_file(rest[0])
+        lid, sub = pp.split(rest)
+        cid, page = CONTACT_SMART.by_page(lid) if lid else (None, None)
+        if not cid:
+            note_fail(ip)
+            return self.hp_err(410, "gone") if sub[:1] == ["api"] else self.hp_hint("gone")
+        state = page_state(cid, page)
+        if state != "on":
+            return self.hp_err(410, "gone") if sub[:1] == ["api"] else self.hp_hint(state)
+        if not sub:
+            origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(SHARE_URL))
+            lang = (CONTACT_SMART.person(cid) or {}).get("lang") or auth_lang(self.headers)
+            body, csp = homepage.render(lid, lang, VERSION, (origin,), SHARE_URL, own_form_origins(),
+                                        (HP_UMAMI_JS, umami_links_attrs(), UMAMI_ORIGIN) if UMAMI_LINKS else None)
+            return self.reply(200, body, csp=csp)
+        if not pp.key_ok(page, self.hp_key()):  # Seite ohne Cookie: kein Fehlversuch, der Schlüssel fehlt nur
+            return self.hp_err(410, "gone") if sub[0] == "api" else self.hp_hint("gone")
+        if sub == ["api"]:
+            return self.jsend(200, hp_view(cid, page))
+        if sub == ["api", "meine-daten"]:
+            return self.jsend(200, hp_data(cid, page))
+        if sub == ["photo"]:
+            rec = CONTACT_SMART.get(cid)
+            code = contact_code(rec.get("code")) or rec.get("spare") or ""
+            try:
+                img = pic_data(code) if code else None
+            except (ImmichError, ValueError):
+                img = None
+            return self.image(*img) if img else self.reply(404, PAGE.format(title="Nicht gefunden", body="<p>Kein Bild.</p>"))
+        if sub[:2] == ["api", "make"]:
+            return self.own_get(cid, sub[2:])
+        if sub[0] in ("make", "made"):
+            img = own_thumb(cid, *sub[1:]) if sub[0] == "make" and len(sub) == 3 else None
+            work = OWN_PHOTOS.thumb(cid, sub[1]) if sub[0] == "made" and len(sub) == 2 else None
+            img = (work, "image/jpeg") if work else img
+            return self.image(*img) if img else self.reply(404, PAGE.format(title="Nicht gefunden", body="<p>Kein Bild.</p>"))
+        go, th = pp.parse_go(sub), pp.parse_go(sub, "thumb")
+        if go:
+            url, why = hp_go(cid, *go)
+            return self.reply(302, location=url) if url else self.hp_hint(why)
+        if th:
+            img = hp_thumb(cid, *th)
+            return self.image(*img) if img else self.reply(404, PAGE.format(title="Nicht gefunden", body="<p>Kein Bild.</p>"))
+        return self.hp_hint("gone")
+
+    def own_cookies(self):
+        """Freischaltungen dieser Sitzung (Passwort eines Albums oder der Übersicht eingegeben)."""
+        pairs = (part.strip().partition("=") for part in (self.headers.get("Cookie") or "").split(";"))
+        return {k: v for k, _, v in pairs if re.match(r"^ow[0-9a-f]{12}$", k)}
+
+    def own_get(self, cid, sub):
+        """GET api/make = Alben zum Auswählen, api/make/photos?album=&cursor= = eine Seite Fotos, api/make/progress/<Kennung> = übertragene Fotos."""
+        if len(sub) == 2 and sub[0] == "progress":
+            out = OWN_PHOTOS.progress(cid, sub[1])
+            return self.jsend(200, out) if out else self.hp_err(404, "failed")
+        have = self.own_cookies()
+        try:
+            if not sub:
+                rows = own_albums(cid, have)
+                return self.jsend(200, {"locked": rows is None, "albums": [{k: a[k] for k in ("slug", "name", "locked")} for a in rows or []]})
+            if sub == ["photos"]:
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+                out = own_photos_page(cid, q.get("album") or "", q.get("cursor"), have)
+                return self.jsend(200, out) if out else self.hp_err(403, "failed")
+        except (ImmichError, ValueError) as e:
+            log(f"Eigene Fotos: Auswahl nicht möglich ({type(e).__name__})")
+            return self.hp_err(502, "failed")
+        return self.hp_err(404, "failed")
+
+    def own_post(self, cid, page, sub, b, ip):
+        """POST api/make/unlock {album, pw}, /start {brand, photos, lang}, /wish {photos, name, wish}."""
+        have = self.own_cookies()
+        try:
+            if sub == ["unlock"]:
+                rows, slug, given = own_albums(cid, have), str(b.get("album") or ""), str(b.get("pw") or "")
+                if rows is None:
+                    rec = CONTACT_SMART.get(cid)
+                    slug, pw = OWN_ALL, person_rec(contact_code(rec.get("code")) or rec.get("spare") or "").get("pw") or ""
+                else:
+                    pw = own_link_pw(slug) if any(a["slug"] == slug for a in rows) else ""
+                if not pw or not hmac.compare_digest(given.encode(), pw.encode()):
+                    note_fail(ip)
+                    return self.hp_err(403, "pw")
+                name, val = own_unlock(cid, slug, pw)
+                secure = "; Secure" if SHARE_URL.startswith("https") else ""
+                return self.jsend(200, {"ok": True}, f"{name}={val}; Path={pp.own_path('', page['id'])}; HttpOnly; SameSite=Strict{secure}")
+            if sub == ["start"]:
+                err, out = own_start(cid, b, have)
+                return self.hp_err(429 if err == "busy" else 400, err) if err else self.jsend(200, out)
+            if sub == ["wish"]:
+                err = own_wish(cid, b, have)
+                return self.hp_err(429 if err == "busy" else 400, err) if err else self.jsend(200, hp_view(cid, page))
+        except (ImmichError, ValueError) as e:
+            log(f"Eigene Fotos: Übergabe nicht möglich ({type(e).__name__})")
+            return self.hp_err(502, "failed")
+        return self.hp_err(404, "failed")
+
+    def hp_post(self, rest, ip):
+        try:  # zuerst lesen: Bleibt der Inhalt liegen, bricht die Verbindung ab, bevor die Absage ankommt
+            n = int(self.headers.get("Content-Length") or 0)
+            b = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if 0 <= n <= 4096 else None
+        except ValueError:
+            b = None
+        if not self.same_origin():
+            return self.jsend(403, {"error": "Nicht erlaubt"})
+        lid, sub = pp.split(rest)
+        cid, page = CONTACT_SMART.by_page(lid) if lid else (None, None)
+        if not cid:
+            note_fail(ip)
+        if not cid or page_state(cid, page) != "on":
+            return self.hp_err(410, "gone")
+        if not isinstance(b, dict):
+            return self.hp_err(400, "failed")
+        secure = SHARE_URL.startswith("https")
+        path = pp.own_path("", lid)
+        if sub == ["api", "auth"]:
+            key = str(b.get("key") or "")
+            if not pp.key_ok(page, key):
+                note_fail(ip)
+                return self.hp_err(410, "gone")
+            return self.jsend(200, hp_view(cid, page), pp.auth_cookie(key, path, secure)["Set-Cookie"])
+        if not pp.key_ok(page, self.hp_key()):
+            return self.hp_err(410, "gone")
+        if sub == ["api", "info-seen"]:
+            if not page.get("info"):
+                page = CONTACT_SMART.set_page(cid, info=int(time.time()))
+            return self.jsend(200, hp_view(cid, page))
+        if sub == ["api", "request"]:
+            if not pp.request_ok(b.get("brand")):  # Marke «In Entwicklung»
+                return self.hp_err(409, "reqBrand")
+            err = hp_request(cid, b)
+            return self.hp_err(400, err) if err else self.jsend(200, hp_view(cid, page))
+        if sub[:2] == ["api", "make"]:
+            return self.own_post(cid, page, sub[2:], b, ip)
+        if sub == ["api", "loeschen"]:
+            hp_delete(cid)
+            return self.jsend(200, {"ok": True}, pp.clear_cookie(path, secure)["Set-Cookie"])
+        return self.hp_err(404, "failed")
+
+    def hp_send(self, code):
+        """Knopf auf /s/<Code>: Link per Mail. Immer dieselbe Antwort, ob und wohin eine Mail geht, erfährt niemand."""
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":  # Origin ist hier «null» (Referrer-Policy)
+            return self.reply(403, PAGE.format(title="Nicht erlaubt", body=""))
+        cid = code_contact(code)
+        if cid:
+            threading.Thread(target=hp_mail_quiet, args=(cid,), daemon=True).start()
+        en, back = auth_lang(self.headers) == "en", "/s/" + urllib.parse.quote(ov_addr(code))
+        t, b, z = ("Link sent", "The link is on its way to your email address.", "Back") if en else \
+            ("Link unterwegs", "Der Link ist unterwegs an deine E-Mail-Adresse.", "Zurück")
+        return self.reply(200, card_html("en" if en else "de", t, f'<p>{b}</p><p><a href="{back}">{z}</a></p>'), csp=WAIT_CSP)
+
 
 KIOSK_WATCH = int(os.environ.get("KIOSK_WATCH_SEC") or 300)  # Wächter: Kioske alle 5 min abfragen (0 = aus, Tests)
 hubmod.KIOSK_DOWN_SECS = int(os.environ.get("KIOSK_DOWN_MIN") or 15) * 60  # ntfy erst nach 3 Fehlern in Folge und so lange (Tests: 0)
@@ -7366,6 +8809,9 @@ def zip_gone_page(lang, expired=False, off=False):
 JOBS.add("zipclean", "ZIP-Downloads aufräumen", "Löscht abgelaufene ZIP-Downloads samt Datei und entfernt verwaiste Dateien "
          "im ZIP-Ordner. Abgelaufene bleiben 30 Tage in der Liste.", job_zipclean)
 JOBS.cfg["every"].setdefault("zipclean", 60)
+JOBS.add("ownclean", "Eigene Fotos aufräumen", "Löscht alte Übergaben an Puzzle, Collage und Fold-Image samt Kachelbildern: "
+         "30 Tage nach Ablauf oder Löschen des Werks, ohne Rückmeldung nach einem Jahr, Anfragen ohne Antwort nach 30 Tagen.", own_clean)
+JOBS.cfg["every"].setdefault("ownclean", 60)
 
 
 # ------------------------------------------------------------- Upload-Bereiche (Gäste laden hoch)
@@ -7566,19 +9012,10 @@ def up_task_state(aid=None):
         return next((dict(t) for t in reversed(_up_task["recent"]) if t.get("area") == aid), None)
 
 
-_up_albums = {"at": 0, "rows": []}
-
-
-def up_albums(fresh=False):
-    """Nur die Immich-Alben (eigene und geteilte) für «Übernehmen», 60 s im Speicher."""
-    if fresh or time.time() - _up_albums["at"] > 60:
-        with concurrent.futures.ThreadPoolExecutor(2) as ex:
-            f_own, f_shared = ex.submit(api, "GET", "/albums"), ex.submit(api, "GET", "/albums?shared=true")
-            rows = {}
-            for a in f_own.result() + f_shared.result():
-                rows.setdefault(a["id"], {"id": a["id"], "name": a.get("albumName", ""), "count": a.get("assetCount", 0)})
-        _up_albums.update(at=time.time(), rows=sorted(rows.values(), key=lambda x: x["name"].casefold()))
-    return _up_albums["rows"]
+def up_albums():
+    """Nur die Immich-Alben (eigene und geteilte) für «Übernehmen», aus dem Speicher."""
+    return sorted(({"id": a["id"], "name": a["albumName"], "count": a["assetCount"]} for a in albums_shown()),
+                  key=lambda x: x["name"].casefold())
 
 
 def up_take(aid, b):
@@ -7600,7 +9037,7 @@ def up_take(aid, b):
         album, name = str(b.get("album") or ""), " ".join(str(b.get("albumName") or "").split())[:200]
         if album:
             job["album"] = check_id(album)
-            job["where"] = "Album " + (api("GET", f"/albums/{job['album']}?withoutAssets=true").get("albumName") or album)
+            job["where"] = "Album " + (api("GET", f"/albums/{job['album']}").get("albumName") or album)
         elif name:
             job["albumName"], job["where"] = name, f"Album {name} (neu)"
         else:
@@ -7704,7 +9141,6 @@ def up_take_run(rec, files, job):
         if assets:
             if job.get("albumName"):
                 job["album"] = api("POST", "/albums", {"albumName": job["albumName"]})["id"]
-                _up_albums["at"] = 0  # neues Album: Liste beim nächsten Öffnen neu holen
                 job["where"] = "Album " + job["albumName"]
             for c in chunks(assets, 500):
                 api("PUT", f"/albums/{job['album']}/assets", {"ids": c})
@@ -8555,7 +9991,6 @@ def list_links():
 # Marken-Speicher: Job «Marken sammeln» holt Immich, die Marken und die Kioske im Hintergrund; Geteilte Links, Statistik
 # und Startseite lesen nur noch den Speicher. «Jetzt synchronisieren» startet den Job von Hand.
 _store_first_lock = threading.Lock()
-_store_force = {"albums": False}
 
 
 def collect_all():
@@ -8564,8 +9999,7 @@ def collect_all():
 
     def run_immich():
         try:
-            out["immich"] = immich_collect(albums=_store_force["albums"])  # von Hand: Fotozahlen auch frisch
-            _store_force["albums"] = False
+            out["immich"] = immich_collect()
         except Exception as e:  # noqa: BLE001
             STORE.fail("immich", getattr(e, "status", 0) or 0)
             out["immich_err"] = str(e)[:200]
@@ -8606,13 +10040,13 @@ def store_first():
 def store_state(key="collect"):
     """Stand für die Kopfzeile: at = Ende des letzten Sammellaufs, running, every (min), old = älter als 3 Takte."""
     st = JOBS.state.get(key) or {}
-    m = STORE.meta("collect") if key == "collect" else None
+    m = STORE.meta(key) if key in ("collect", "people", "albums") else None
     at = (m or {}).get("at") or ""
-    if key != "collect":
+    if key == "protocol":
         at = max([(STORE.meta("proto:" + s["src"]) or {}).get("tried") or "" for s in protocol_sources()] or [""])
     every = JOBS.every(key) if key in JOBS.jobs else 0
-    return {"job": key, "at": at, "running": bool(st.get("running")), "every": every,
-            "old": bool(at and every and _age(at) > 3 * every * 60)}
+    return {"job": key, "at": at, "running": bool(st.get("running")), "every": every, "stale": bool((m or {}).get("stale")),
+            "tried": (m or {}).get("tried") or "", "old": bool(at and every and _age(at) > 3 * every * 60)}
 
 
 JOBS.add("collect", "Marken sammeln", "Holt die Links aus Immich, allen Marken und Kiosken in den Speicher. Geteilte Links, "
@@ -8621,19 +10055,27 @@ JOBS.cfg["every"].setdefault("collect", int(os.environ.get("STORE_SYNC_MIN", "10
 JOBS.add("protocol", "Protokoll sammeln", "Holt die neuen Protokoll-Einträge aller Marken, Kioske und von Events "
          "(90 Tage) für «Protokoll aller Quellen».", job_protocol, switch=False)
 JOBS.cfg["every"].setdefault("protocol", int(os.environ.get("STORE_PROTOCOL_MIN", "15") or 0))
-STORE_JOBS = ("collect", "protocol")
+JOBS.add("people", "Personen aus Immich holen", "Holt Personen, Fotozahlen und Benutzer aus Immich in den Speicher. Kontakte und "
+         "alle Auswahlen zeigen diesen Stand. Die Fotozahlen kommen einmal am Tag neu.", job_people, switch=False)
+JOBS.cfg["every"].setdefault("people", int(os.environ.get("STORE_PEOPLE_MIN", "60") or 0))
+JOBS.add("albums", "Alben aus Immich holen", "Holt alle Alben mit Fotozahl aus Immich in den Speicher. Freigaben, Geteilte Links "
+         "und alle Albumauswahlen zeigen diesen Stand.", job_albums, switch=False)
+JOBS.cfg["every"].setdefault("albums", int(os.environ.get("STORE_ALBUMS_MIN", "60") or 0))
+STORE_JOBS = ("collect", "protocol", "people", "albums")
 
 
 def store_sync(b):
-    """POST /api/store/sync {"job": collect|protocol}: Job von Hand starten; läuft er schon, kein zweiter Start."""
+    """POST /api/store/sync {"job": collect|protocol|people|albums}: Job von Hand starten; läuft er schon, kein zweiter Start."""
     key = b.get("job") or "collect"
     if key not in STORE_JOBS:
-        raise ValueError("job: collect oder protocol")
+        raise ValueError("job: collect, protocol, people oder albums")
     if JOBS.paused(key):  # pausierter Job läuft nie → 409
         raise jobmod.JobPaused("Dieser Job ist pausiert. Zuerst «Fortsetzen» wählen.")
     if key == "collect":
-        _store_force["albums"] = True
-    if not JOBS.state[key]["running"]:
+        album_refresh("von Hand")  # Fotozahlen auch frisch
+    if key == "people":
+        _people_force["counts"] = True
+    if key == "people" or not JOBS.state[key]["running"]:  # läuft «people» schon, folgt danach ein Lauf mit allen Fotozahlen
         JOBS.run_now(key, "von Hand")
     return store_state(key)
 
@@ -8692,11 +10134,12 @@ def share_bulk(album_ids, action, b):
     download: im Hintergrund wie «bei allen» (Status über GET /api/share/download); expiry: um days verlängern oder unbegrenzt."""
     if not (isinstance(album_ids, list) and album_ids and all(isinstance(i, str) for i in album_ids)):
         raise ValueError("albums: Liste von Album-IDs")
-    if action == "share":  # 1.0.144 (TQ7): alle gewählten Alben mit einer Person teilen, im Hintergrund
-        code = b.get("code") if isinstance(b.get("code"), str) else ""
-        if code not in known_codes():
-            raise ValueError("Unbekannte Person")
-        if person_rec(code).get("off"):
+    if action == "share":  # 1.0.144 (TQ7): alle gewählten Alben mit einem Kontakt oder einer Gruppe teilen, im Hintergrund
+        code, ref = b.get("code") or "", b.get("ref") or ""  # ref: Kontakt oder Gruppe (1.0.246)
+        if not (code or ref):
+            raise ValueError("Kein Kontakt und keine Gruppe gewählt")
+        check_recipients([] if ref else [code], [ref] if ref else [])
+        if not ref and person_rec(code).get("off"):
             raise ValueError(f"'{person_name(code)}' ist deaktiviert – zuerst reaktivieren")
         opts, exp, days = {"allowDownload": bool(b.get("allowDownload"))}, b.get("expiresAt") or "", b.get("days")
         if days:
@@ -8706,6 +10149,8 @@ def share_bulk(album_ids, action, b):
         if exp:
             opts["expiresAt"] = exp
         link_options(opts)  # erst prüfen, dann anlegen
+        if ref and not _sh_job["running"]:
+            code = recipient_code(ref)
         return start_share_bulk(code, list(dict.fromkeys(album_ids)), opts)
     want = set(album_ids)
     links = [x for x in api("GET", "/shared-links") if ((x.get("album") or {}).get("id") or x.get("albumId")) in want]
@@ -9091,8 +10536,8 @@ def search_objects(q, kind=""):
     return {"objects": [object_json(a) for a in items], "more": bool((r.get("assets") or {}).get("nextCursor"))}
 
 
-def new_asset_links(asset_ids, codes, without_person=False, opts=None, title=""):
-    """Links für einzelne Fotos und Filme (INDIVIDUAL): je Person einer mit Adresse <Code>-<titel>, optional einer ohne Person.
+def new_asset_links(asset_ids, codes, without_person=False, opts=None, title="", refs=()):
+    """Links für einzelne Fotos und Filme (INDIVIDUAL): je Kontakt oder Gruppe einer mit Adresse <Code>-<titel>, optional ein allgemeiner.
     Kein Ablaufdatum angegeben (Feld fehlt): nach 30 Tagen; leer = unbegrenzt."""
     opts = dict(opts or {})
     if "expiresAt" not in opts:
@@ -9100,19 +10545,16 @@ def new_asset_links(asset_ids, codes, without_person=False, opts=None, title="")
     if not isinstance(asset_ids, list) or not asset_ids or len(asset_ids) > 1000:
         raise ValueError("assetIds: Liste mit 1 bis 1000 IDs")
     asset_ids = list(dict.fromkeys(check_id(i) for i in asset_ids))
-    if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
-        raise ValueError("codes: Liste von Codes")
-    codes = list(dict.fromkeys(codes))
-    if not codes and not without_person:
-        raise ValueError("Keine Person gewählt")
+    codes, refs = check_recipients(codes, refs)
+    if not codes and not refs and not without_person:
+        raise ValueError("Kein Kontakt und keine Gruppe gewählt")
     body = link_options(opts)
-    known = known_codes()
-    if any(c not in known for c in codes):
-        raise ValueError("Unbekannte Person")
     if not title:
         title = (api("GET", f"/assets/{asset_ids[0]}").get("originalFileName") or "Foto") if len(asset_ids) == 1 else f"{len(asset_ids)} Dateien"
     title = str(title)[:120]
     taken = [{"slug": x.get("slug")} for x in api("GET", "/shared-links")]
+    by_code = {recipient_code(ref): ref for ref in refs}
+    codes = list(dict.fromkeys(codes + list(by_code)))
     out, made = [], []
     for c in codes + ([""] if without_person else []):
         post = {"type": "INDIVIDUAL", "assetIds": asset_ids, **body, "description": title}
@@ -9120,7 +10562,7 @@ def new_asset_links(asset_ids, codes, without_person=False, opts=None, title="")
             post["slug"] = new_slug(c, title.rsplit(".", 1)[0], taken)
             taken.append({"slug": post["slug"]})
         r = post_link(post)
-        out.append({"url": link_ref(r)["url"], "code": c, "new": True})
+        out.append({"url": link_ref(r)["url"], "code": c, "new": True, **({"ref": by_code[c]} if c in by_code else {})})
         if c:
             made.append({**post, "id": r["id"]})
     act(f"Link für einzelne Dateien '{title}' ({len(asset_ids)}) erstellt für "
@@ -9141,22 +10583,23 @@ def new_asset_links(asset_ids, codes, without_person=False, opts=None, title="")
 def create_links(b):
     opts = {k: b.get(k) for k in ("allowDownload", "showMetadata", "expiresAt", "password", "validFrom") if k in b}
     if b.get("assetIds") is not None:
-        return new_asset_links(b.get("assetIds"), b.get("codes") or [], bool(b.get("withoutPerson")), opts, b.get("title") or "")
-    return new_links(b.get("albumId"), b.get("codes") or [], bool(b.get("withoutPerson")), opts)
+        return new_asset_links(b.get("assetIds"), b.get("codes") or [], bool(b.get("withoutPerson")), opts, b.get("title") or "",
+                               b.get("refs") or [])
+    return new_links(b.get("albumId"), b.get("codes") or [], bool(b.get("withoutPerson")), opts, b.get("refs") or [])
 
 
-def assign_any(link_id, code):
-    """Link ohne Person einer Person zuweisen; Album-Links wie unter Teilen, Foto-Links bekommen <Code>-<titel>."""
+def assign_any(link_id, code, ref=""):
+    """Allgemeinen Link einem Kontakt oder einer Gruppe (ref oder code) zuweisen; Album-Links wie unter Teilen, Foto-Links bekommen <Code>-<titel>."""
     x = find_link(link_id)
     if link_managed(x):
         raise ValueError("Diesen Link verwaltet ein Smart-Album, eine Übernahme oder die Galerie")
+    if x.get("slug") and slug_code(x["slug"], known_codes()):
+        raise ValueError("Dieser Link gehört schon einem Kontakt oder einer Gruppe")
+    check_recipients([] if ref else [code or ""], [ref] if ref else [])
+    if ref:
+        code = recipient_code(ref)
     if (x.get("type") or "ALBUM") == "ALBUM":
         return assign_link(link_id, code)
-    codes = known_codes()
-    if code not in codes:
-        raise ValueError("Unbekannte Person")
-    if x.get("slug") and slug_code(x["slug"], codes):
-        raise ValueError("Dieser Link gehört schon einer Person")
     assets = x.get("assets") or []
     title = (x.get("description") or (assets[0].get("originalFileName") if len(assets) == 1 else "") or "foto").rsplit(".", 1)[0]
     slug = new_slug(code, title, [{"slug": y.get("slug")} for y in api("GET", "/shared-links")])
@@ -9290,7 +10733,15 @@ draw();if(!id){b.disabled=true;return}
 send('GET').then(j=>{n=j.likes;on=j.liked;draw()}).catch(()=>{});
 b.onclick=()=>{const o=[n,on];on=!on;n=Math.max(0,n+(on?1:-1));draw(on);
 if(on&&window.hp)hp.track('Like');send('POST',JSON.stringify({on})).then(j=>{n=j.likes;on=j.liked;draw()}).catch(()=>{[n,on]=o;draw()})}})();"""
-OVERVIEW_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src {origin} 'self'; script-src "
+# Logo von Immich (dessen icon.svg), eingebettet: Immich benennt seine Dateien um, und aussen kommt nur /s/ zu dieser App
+IMMICH_LOGO = "data:image/svg+xml;base64," + base64.b64encode(
+    b'<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 792 792">'
+    b'<path fill="#fa2921" d="M375.5 267.6c38.6 34.2 69.8 70.9 89.8 105.4 34.4-61.5 57.4-134.7 57.7-181.2v-1c0-68.9-68.8-95.7-128-95.7s-128 26.8-128 95.7v3.8c33 14.6 72.1 40.9 108.5 73"/>'
+    b'<path fill="#ed79b5" d="M164.7 455.6c24.2-26.8 61.2-56 103-80.6 44.5-26.2 89-44.5 128-52.8-47.9-51.8-110.3-96.3-154.6-111l-.8-.2c-65.6-21.3-112.4 35.8-130.7 92.1-18.3 56.4-14 130 51.6 151.4z"/>'
+    b'<path fill="#ffb400" d="M681 302.2c-18.2-56.3-65-113.5-130.6-92.2l-3.5 1.2c-3.8 36-16.6 81.3-36 125.8-20.6 47.3-45.8 88.2-72.5 118 69.2 13.7 145.9 13 190.3-1.2q.5 0 .8-.3c65.6-21.3 69.9-95 51.6-151.3"/>'
+    b'<path fill="#1e83f7" d="M336.5 510.7c-11.1-50.4-14.8-98.4-10.7-138-64 29.5-125.6 75.2-153.2 112.7l-.5.7c-40.6 55.8-.7 118 47.2 152.7 48 34.9 119.4 53.6 159.9-2.2l2.2-3c-18.1-31.3-34.4-75.5-44.9-122.9"/>'
+    b'<path fill="#18c249" d="M617.6 482.5c-35.4 7.6-82.4 9.3-130.7 4.7-51.4-5-98.2-16.3-134.7-32.5 8.4 70 32.8 142.7 59.9 180.6l.5.7c40.5 55.8 112 37 159.9 2.2s87.8-96.9 47.3-152.7z"/></svg>').decode()
+OVERVIEW_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src {origin} 'self' data:; script-src "
                 + (f"{UMAMI_ORIGIN} " if UMAMI_LINKS else "")
                 + " ".join(csp_hash(s) for s in (OVERVIEW_THEME_JS, OVERVIEW_JS, OVERVIEW_LIKE_JS)
                            + ((HP_UMAMI_JS,) if UMAMI_LINKS else ()))
@@ -9302,7 +10753,7 @@ OVERVIEW_DARK = ("--bg:#16191b;--fg:#e5e5e5;--mut:#9ca3af;--pri:#adcbfa;--soft:#
 THEME_TEXT = {"de": ("Dunkel", "Hell"), "en": ("Dark", "Light")}
 OVERVIEW = """<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>{title}</title>{og}<link rel="icon" href="{base}/favicon-144.png"><script>{theme}</script>{umami}<style>
+<title>{title}</title>{og}<link rel="icon" type="image/svg+xml" href="{logo}"><script>{theme}</script>{umami}<style>
 :root{{--bg:#fff;--fg:#111;--mut:#6b7280;--pri:#4250af;--soft:#f1f1f4;--row:#f9f9fb;--line:#e5e7eb;--ph:#e5e7eb;
 --bar:#fff;--edge:#e5e7eb;--ftl:inherit;color-scheme:light}}
 :root[data-theme=dark]{{{dark};color-scheme:dark}}
@@ -9349,10 +10800,16 @@ a.wait{{opacity:.5;cursor:default;pointer-events:none}}
 #obs h2{{font-size:18px;font-weight:500;margin:28px 0 12px}}.pl{{display:none}}.tiles li a{{position:relative}}
 .tiles .pl{{display:flex;align-items:center;gap:4px;position:absolute;top:10px;left:10px;background:#000a;color:#fff;
 font-size:13px;padding:3px 8px;border-radius:999px}}
+.list li a.g,.tiles li a.g{{display:inline-block;padding:0;background:none;color:var(--mut);font-size:13px;line-height:1.35;text-decoration:underline;overflow-wrap:anywhere}}
+.list li a.g:hover,.tiles li a.g:hover{{color:var(--pri);background:none}}.gs{{display:block;position:relative;z-index:1;font-size:13px;color:var(--mut)}}
+.list li:nth-child(odd){{background:var(--row)}}.list .gs{{padding:0 20px 12px;margin-top:-10px}}.tiles .gs{{margin-top:2px}}
+.grp{{margin:14px 0 0;color:var(--mut);font-size:15px;line-height:1.6;overflow-wrap:anywhere}}.grp b{{color:var(--fg);font-weight:500}}
+.grp a{{color:var(--pri);text-decoration:underline}}@media (max-width:640px){{.list .gs{{padding:0 14px 10px;margin-top:-8px}}}}
 .me{{display:flex;align-items:center;gap:18px;padding:20px 0 0}}.me span{{font-size:26px;font-weight:600;line-height:1.2;word-break:break-word}}
 .me img{{display:block;flex:none;width:96px;height:96px;border-radius:50%;object-fit:cover;background:var(--ph)}}
 @media (max-width:640px){{.me{{padding-top:14px;gap:14px}}.me img{{width:72px;height:72px}}.me span{{font-size:21px}}}}
-</style></head><body class="list"><header><img src="{base}/favicon-144.png" alt=""><b>immich</b><div id="tools">
+.hpSend{{padding:12px 0 0}}.hpSend button{{font:inherit;font-size:14px;padding:8px 14px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 30%,transparent);background:none;color:inherit;cursor:pointer}}
+</style></head><body class="list"><header><img src="{logo}" alt=""><b>immich</b><div id="tools">
 <button id="tm" type="button" title="{tmd}" aria-label="{tmd}" data-d="{tmd}" data-l="{tml}">
 <svg class="moon" viewBox="0 0 24 24"><path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z"/></svg>
 <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/>
@@ -9414,11 +10871,16 @@ LIKE_TEXT = {"de": ("Gefällt mir", "Dir gefällt das, zusammen {n} Like", "Dir 
 
 
 def overview_page(code, albums, objs=None, lang="de"):
-    """Übersicht einer Person: ihre Alben, darunter die einzeln geteilten Fotos und Filme."""
+    """Übersicht einer Person: ihre Alben und die ihrer Gruppen, darunter die einzeln geteilten Fotos und Filme.
+    Übersicht einer Gruppe: oben ihre Mitglieder."""
+    groups, members, own = overview_groups(code), overview_members(code), albums
+    albums = overview_albums(own, groups)
     objs = code_objects(code) if objs is None else objs
     meta, base, items = {x["slug"]: x for x in album_links()}, html.escape(SHARE_URL), []
-    for t, slug in albums:
+    link = lambda g, cls="": f'<a{cls} href="{html.escape(g["url"], quote=True)}">{html.escape(g["name"])}</a>'  # noqa: E731
+    for t, slug, frm in albums:
         m, s = meta.get(slug, {}), urllib.parse.quote(slug)
+        src = f'<span class="gs">aus Gruppe {", ".join(link(g, " class=g") for g in frm)}</span>' if frm else ""
         img = (f'<img loading="lazy" alt="" src="{base}/api/assets/{urllib.parse.quote(m["thumb"])}/thumbnail?slug={s}">'
                if m.get("thumb") and not m.get("password") else '<span class="ph">🔒</span>' if m.get("password") else '<span class="ph">–</span>')
         de = lambda d: f"{d[8:10]}.{d[5:7]}.{d[:4]}" if d else ""  # noqa: E731
@@ -9431,20 +10893,28 @@ def overview_page(code, albums, objs=None, lang="de"):
         items.append(f'<li data-t="{html.escape(t)}" data-n="{cnt}" data-e="{num(m.get("end", ""))}" '
                      f'data-s="{num(m.get("start", ""))}">{a}{img}<span class="t">{html.escape(t)}</span>'
                      f'<span class="d">{date_range(m.get("start"), m.get("end"))}</span><span class="c">{label}</span>'
-                     f'<span class="e">{de(m.get("end", ""))}</span><span class="o">{de(m.get("start", ""))}</span></a></li>')
+                     f'<span class="e">{de(m.get("end", ""))}</span><span class="o">{de(m.get("start", ""))}</span></a>{src}</li>')
     # Bild der Person (unter «Personen» gewählt) über dem Titel, rechts daneben ihr Name;
     # das Bild kommt über diesen Port, nicht über Immich
-    pic, name = code_pic(code), overview_name(code, albums)
+    pic, name = code_pic(code), overview_name(code, own)
     img = f'<img alt="" src="/s/{urllib.parse.quote(ov_addr(code))}/{PIC_PATH}">' if pic_url(pic) else ""
     me = f'<div class="me">{img}<span>{html.escape(name)}</span></div>' if img or name else ""
+    if members:
+        me += f'<p class="grp"><b>Mitglieder ({len(members)}):</b> {html.escape(", ".join(members))}</p>'
+    if groups:
+        me += (f'<p class="grp"><b>{"Deine Gruppe" if len(groups) == 1 else "Deine Gruppen"}:</b> '
+               + ", ".join(link(g) + (" (mit Passwort)" if g["lock"] else "") for g in groups) + "</p>")
+    if hp_can_mail(code_contact(code)):
+        me += (f'<form class="hpSend" method="post" action="/s/{urllib.parse.quote(ov_addr(code))}/homepage"><button>'
+               + ("Send link to my homepage" if lang == "en" else "Link zu meiner Homepage senden") + "</button></form>")
     objects = (f'<section id="obs"><h2>Einzelne Dateien ({len(objs)})</h2><ul id="ob">{"".join(object_items(objs, base))}</ul></section>'
                if objs else "")
-    return OVERVIEW.format(title=f"Alben ({len(albums)})", og=overview_og(code, albums, name, len(objs)), base=base, items="".join(items),
+    return OVERVIEW.format(title=f"Alben ({len(albums)})", og=overview_og(code, albums, name, len(objs)), logo=IMMICH_LOGO, items="".join(items),
                            objects=objects, script=OVERVIEW_JS, me=me, like=OVERVIEW_LIKE_JS,
                            likes=overview_likes(code)["likes"], footer=footer_html(lang),
                            **dict(zip(("lk0", "lk1", "lkn"), LIKE_TEXT.get(lang, LIKE_TEXT["de"]))),
                            **dict(zip(("tmd", "tml"), THEME_TEXT.get(lang, THEME_TEXT["de"]))),
-                           theme=OVERVIEW_THEME_JS, dark=OVERVIEW_DARK, umami=umami_tags(UMAMI_LINKS, "/link/", inline=True))
+                           theme=OVERVIEW_THEME_JS, dark=OVERVIEW_DARK, umami=umami_tags(UMAMI_LINKS, "/link/album-overview", inline=True))
 
 
 PIC_PATH = "_bild"
@@ -9504,10 +10974,11 @@ def note_fail(ip):
             log(f"Öffentlicher Port: {ip} für {BLOCK_MIN} Min gesperrt ({FAIL_LIMIT} ungültige Links)")
 
 
-class LinkHandler(BaseHTTPRequestHandler):
+class LinkHandler(HomepageRoutes, BaseHTTPRequestHandler):
     """Öffentlicher Port (über NPM): /s/<Code> -> Übersicht der Alben dieses Codes,
     /s/<Code>/<album>[/…] -> Weiterleitung auf das Immich-Album,
-    /og/<Slug oder Key>.jpg -> Linkvorschau eines Immich-Links. Sonst nichts."""
+    /og/<Slug oder Key>.jpg -> Linkvorschau eines Immich-Links,
+    /p/<Link-ID>/ -> persönliche Homepage eines Kontakts. Sonst nichts."""
 
     def log_message(self, fmt, *args):
         pass
@@ -9625,6 +11096,8 @@ class LinkHandler(BaseHTTPRequestHandler):
             raw = urllib.parse.urlparse(self.path).path.encode("latin-1", "replace").decode("utf-8", "replace")
             path = urllib.parse.unquote(raw)
             parts = self.ov_parts([x for x in path.split("/") if x])
+            if parts[:1] == ["p"]:
+                return self.hp_get(parts[1:], ip)
             c = code_albums(parts[1]) if len(parts) >= 2 and parts[0] == "s" else None
             if len(parts) == 3 and parts[:2] == ["og", "g"] and parts[2].endswith(".js"):
                 # Auf jeder Immich-Seite /s/<Slug> und /share/<Key> (NPM fügt es ein): gesperrt bis «Gültig ab» ->
@@ -9657,6 +11130,8 @@ class LinkHandler(BaseHTTPRequestHandler):
                 return self.like_route(parts)
             if c and len(parts) >= 2 and len(parts) <= 3:
                 gate = self.ov_gate(parts[1])
+                if gate == "lock":
+                    return self.hp_hint("lock") if len(parts) == 2 else self.reply(404, PAGE.format(title="Nicht gefunden", body=""))
                 if gate == "off" and not (len(parts) == 3 and parts[2] in c["slugs"] and not person_rec(parts[1]).get("off")):  # Album-Links bleiben
                     t, b = "Nicht mehr verfügbar", "<p>Diese Seite ist nicht mehr verfügbar.</p>"
                     return self.hint(403, t, b, "nicht-aktiv") if len(parts) == 2 else self.reply(404, PAGE.format(title=t, body=b))
@@ -9964,10 +11439,12 @@ class LinkHandler(BaseHTTPRequestHandler):
 
     def ov_gate(self, code):
         """Übersicht einer Person (1.0.109): "off" = deaktiviert, abgelaufen oder durch «Neuer Link» ersetzt,
-        "pw" = Passwort nötig, "" = frei."""
+        "lock" = Kontakt gesperrt, "pw" = Passwort nötig, "" = frei."""
         rec = person_rec(code)
         if rec.get("off") or self.replaced or access_state(rec.get("ov") or {}) != "on":
             return "off"
+        if code_locked(code):
+            return "lock"
         if rec.get("pw"):
             name, val = ov_cookie(code, rec["pw"])
             have = {}
@@ -9989,6 +11466,10 @@ class LinkHandler(BaseHTTPRequestHandler):
                 return self.like_route(parts)
             if len(parts) in (4, 5) and parts[:2] == ["og", "up"]:
                 return self.up_post(parts)
+            if parts[:1] == ["p"]:
+                return self.hp_post(parts[1:], ip)
+            if len(parts) == 3 and parts[0] == "s" and parts[2] == "homepage" and code_albums(parts[1]) is not None and not self.ov_gate(parts[1]):
+                return self.hp_send(parts[1])
             n = min(int(self.headers.get("Content-Length") or 0), 4096)
             pw = (urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace")).get("pw") or [""])[0]
             if len(parts) == 3 and parts[:2] == ["og", "zip"]:
@@ -9997,7 +11478,7 @@ class LinkHandler(BaseHTTPRequestHandler):
                 return self.up_login(parts[2], pw)
             if len(parts) == 2 and parts[0] == "s" and code_albums(parts[1]) is not None:
                 rec = person_rec(parts[1])
-                if rec.get("pw") and self.ov_gate(parts[1]) != "off":
+                if rec.get("pw") and self.ov_gate(parts[1]) not in ("off", "lock"):
                     if hmac.compare_digest(pw.encode(), rec["pw"].encode()):
                         name, val = ov_cookie(parts[1], rec["pw"])
                         path = "/s/" + urllib.parse.quote(ov_addr(parts[1]))
@@ -10320,6 +11801,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def handle_any(self, method):
+        with slowlog.watch("Seite", method, self.path, slowlog.PAGE_SECS, log):
+            return self.handle_request(method)
+
+    def handle_request(self, method):
         path = urllib.parse.urlparse(self.path).path
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         parts = [x for x in path.split("/") if x]
@@ -10329,8 +11814,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.connect(method, path)
             if path == "/api/internal/person-groups":  # andere Marken: nur lesen, Bearer SMART_HUB_API_KEY statt Anmeldung
                 return self.internal_pgroups(method)
+            if path == "/api/internal/smart-albums":
+                return self.internal_smart_albums(method, q)
             if path == "/api/internal/jobs" or path.startswith("/api/internal/jobs/"):  # Jobs-Hub (api 1), Bearer SMART_HUB_API_KEY
                 return self.internal_jobs(method, path, q)
+            if parts[:3] in (["api", "kiosk", "redeem"], ["api", "kiosk", "cases"]):  # Kiosk holt eigene Fotos ab, eigener Schlüssel
+                return self.kiosk_photos(method, parts[2:])
+            if parts[:3] == ["api", "internal", "cases"]:  # dasselbe für Fold-Image nach der Freigabe, Bearer SMART_HUB_API_KEY
+                return self.own_case(method, parts[3:], None) if self.internal_key() else None
+            if parts[:3] == ["api", "internal", "contact-page"] and len(parts) == 4:  # ganzer Link zur Homepage für eine Marke
+                return self.internal_contact_page(method, parts[3])
             if parts[:3] in (["api", "internal", "contacts"], ["api", "internal", "requests"]):  # Drehscheibe Kontakte, Schlüssel pro Marke
                 return self.internal_contacts(method, path, q)
             if parts[:1] == ["board"] and len(parts) <= 3:  # Umami-Board (Prototyp): ohne Anmeldung, nur mit BOARD_KEY, sonst 404
@@ -10368,9 +11861,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/api/family":  # Familien-Umschalter (Entscheid 21): aktive Dienste aus family.json
                 return self.send(200, family_view())
             if method == "GET" and path == "/api/people":
-                return self.send(200, list_people())
+                return self.send(200, people_shown())
             if method == "GET" and path == "/api/people/counts":  # Anzahl Fotos für die Auswahl-Tabelle (Personen-Gruppen)
-                return self.send(200, people_counts())
+                return self.send(200, counts_shown())
             if method == "GET" and path == "/api/person-groups":
                 return self.send(200, pgroups_admin())
             if method == "POST" and path == "/api/person-groups":
@@ -10433,7 +11926,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "POST" and parts[3] == "revoke":  # Link einer anderen Marke
                     return self.send(200, revoke_foreign(check_link_action(parts[2], "revoke")))
                 if method == "POST" and parts[3] == "assign":
-                    return self.send(200, assign_any(check_link_action(parts[2], "assign"), self.body().get("code")))
+                    b = self.body()
+                    return self.send(200, assign_any(check_link_action(parts[2], "assign"), b.get("code"), b.get("ref") or ""))
                 if method == "GET" and parts[3] == "days":  # Aufrufe pro Tag, ?from=JJJJ-MM-TT&to=JJJJ-MM-TT
                     return self.send(200, link_days(parts[2], (q.get("from") or [""])[0], (q.get("to") or [""])[0]))
                 if method == "GET" and parts[3] == "qr":  # jeder Link aller Marken (Entscheid 80)
@@ -10466,7 +11960,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/share/bulk":
                 b = self.body()
                 return self.send(200, share_bulk(b.get("albums"), b.get("action"), b))
-            if method == "GET" and path == "/api/share/bulk":  # Fortschritt «Für Person freigeben» (1.0.144)
+            if method == "GET" and path == "/api/share/bulk":  # Fortschritt «Für Kontakte freigeben» (1.0.144)
                 return self.send(200, dict(_sh_job, errors=list(_sh_job["errors"])))
             if path.startswith("/api/tag-rules") or path == "/api/assets/retag":
                 if not SMART_TAGS_ON:
@@ -10538,7 +12032,7 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body()
                 return self.send(200, new_links(b.get("albumId"), b.get("codes") or [], bool(b.get("withoutPerson")),
                                                 {k: b.get(k) for k in ("allowDownload", "showMetadata", "expiresAt", "password")
-                                                 if k in b}))
+                                                 if k in b}, b.get("refs") or []))
             if method == "POST" and path == "/api/share/assign":
                 b = self.body()
                 return self.send(200, assign_link(b.get("id") or "", b.get("code") or ""))
@@ -10619,6 +12113,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, jobs_state())
             if parts[:2] == ["api", "hub"]:
                 return self.hub_api(method, parts, q)
+            if parts[:2] == ["api", "own-photos"]:  # Schalter «Gäste dürfen daraus etwas machen» pro Album
+                if method == "GET" and len(parts) == 2:
+                    return self.send(200, {"off": sorted(OWN_PHOTOS.off())})
+                if method == "PUT" and len(parts) == 3:
+                    on = self.body().get("on")
+                    if not isinstance(on, bool):
+                        raise ValueError("on: ja oder nein")
+                    OWN_PHOTOS.switch(check_id(parts[2]), on)
+                    act("Album: Gäste dürfen daraus " + ("etwas" if on else "nichts mehr") + " machen")
+                    return self.send(200, {"ok": True, "on": on})
+                return self.send(405, {"error": "nur GET oder PUT"}, headers={"Allow": "GET, PUT"})
             if parts[:2] == ["api", "kiosks"]:
                 return self.kiosks_api(method, parts)
             if parts[:2] == ["api", "contacts"]:
@@ -10635,6 +12140,11 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body()
                 if "openMode" in b:
                     set_open_mode(b["openMode"])
+                    return self.send(200, settings_state())
+                if "eventsUrl" in b:
+                    set_events_url(b["eventsUrl"])
+                if "applyUrl" in b:
+                    set_apply_url(b["applyUrl"])
                     return self.send(200, settings_state())
                 if "pageFooter" in b:
                     set_page_footer(b["pageFooter"])
@@ -10779,21 +12289,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, folder_view(q.get("path", ""), q.get("sub") == "1"))
             if method == "GET" and path == "/api/album-photos":
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                return self.send(200, album_photos(q.get("id", [""])[0], q.get("cursor", [""])[0] or None))
+                return self.send(200, album_photos([q.get("id", [""])[0]], q.get("cursor", [""])[0] or None))
+            if method == "POST" and path == "/api/album-photos":  # mehrere Alben (Profilbild «Alle»), im Körper wegen der Länge
+                b = self.body()
+                ids = b.get("ids") if isinstance(b.get("ids"), list) else []
+                return self.send(200, album_photos(ids, b.get("cursor") or None) if ids else {"ids": [], "next": None})
             if method == "GET" and path == "/api/suggest":
                 return self.send(200, suggest(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)))
             if method == "GET" and path == "/api/users":
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 return self.send(200, list_users(q.get("owner", [""])[0] == "1"))
             if method == "GET" and path == "/api/defs":
-                try:
-                    links = api("GET", "/shared-links")
-                except (ImmichError, OSError):
-                    links = None
-                anon = {}
-                return self.send(200, {"defs": load_defs(), "interval": JOBS.every("sync"), "running": sorted(running),
+                links, anon = links_shown(), {}
+                return self.send(200, {"defs": typed_defs(), "interval": JOBS.every("sync"), "running": sorted(running),
                                        "personLinks": person_links(links, anon) if links is not None else {},
                                        "anonLinks": anon, "albumViews": album_views(links)})
+            if method == "GET" and path == "/api/defs/running":  # nur der Laufstand: die Seite fragt ihn alle 2 s ab
+                return self.send(200, {"running": sorted(running)})
             if method == "GET" and path == "/api/album-views":
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 return self.send(200, album_days(q.get("id", [""])[0], q.get("from", [""])[0], q.get("to", [""])[0]))
@@ -10844,7 +12356,7 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         try:
             if method == "GET" and len(parts) == 3 and parts[2] == "albums":
-                return self.send(200, {"albums": up_albums(q.get("fresh") == ["1"])})
+                return self.send(200, {"albums": up_albums(), "store": store_state("albums")})
             if len(parts) == 2:
                 if method == "GET":
                     return self.send(200, up_list())
@@ -10885,7 +12397,7 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "POST":
                     b = self.body()
                     rec, key = KIOSKS.create(b.get("name"), b.get("type"), b.get("url"), b.get("adminUrl") or "",
-                                             b.get("publicUrl") or "", b.get("promo") is True)
+                                             b.get("publicUrl") or "", b.get("promo") is True, b.get("shareUrl") or "")
                     kiosk_promo_sync()
                     act(f"Kioske: «{rec['name']}» ({rec['typeLabel']}) angelegt, Schlüssel erzeugt")
                     return self.send(201, {"kiosk": rec, "key": key})
@@ -11060,6 +12572,69 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
         return self.send(200, pgroups_internal())
 
+    def internal_smart_albums(self, method, q):
+        """Smart-Alben für die anderen Marken: nur Kennung, Name, Typ, Album, Anzahl, Stand; nie Regeln oder Personen."""
+        if not self.internal_key():
+            return
+        if method != "GET":
+            return self.send(405, {"error": "nur GET"}, headers={"Allow": "GET"})
+        return self.send(200, smart_albums_internal((q.get("type") or [None])[0]))
+
+    def kiosk_photos(self, method, parts):
+        """/api/kiosk/redeem und /api/kiosk/cases/… mit dem Schlüssel des Kiosks. Jeder Fehler am Ticket gibt dieselbe Antwort."""
+        auth_h = self.headers.get("Authorization") or ""
+        kiosk = KIOSKS.by_key(auth_h[7:]) if auth_h.startswith("Bearer ") else None
+        if not kiosk:
+            return self.send(401, {"error": "key"})
+        if parts[0] == "cases":
+            return self.own_case(method, parts[1:], kiosk)
+        if method != "POST" or len(parts) != 1:
+            return self.send(405, {"error": "nur POST"}, headers={"Allow": "POST"})
+        b = self.small_body(1024)
+        try:
+            return self.send(200, OWN_PHOTOS.redeem(b.get("ticket") if isinstance(b, dict) else None, kiosk["id"], own_recheck))
+        except ownphotos.Busy:
+            return self.send(429, {"error": "busy"})
+        except ownphotos.Gone:
+            return self.send(410, {"error": "ticket"})
+
+    def small_body(self, limit):
+        """JSON-Körper bis limit Bytes, sonst None."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if 0 < n <= limit:
+                return json.loads(self.rfile.read(n))
+        except (ValueError, UnicodeDecodeError):
+            pass
+        self.close_connection = True
+        return None
+
+    def own_case(self, method, parts, kiosk):
+        """cases/<Vorgang>/images/<n> und cases/<Vorgang>/report; kiosk None = Fold-Image."""
+        kid = kiosk["id"] if kiosk else ""
+        try:
+            if method == "GET" and len(parts) == 3 and parts[1] == "images":
+                rec, photo = OWN_PHOTOS.photo(parts[0], parts[2], kid)
+                if not kiosk and not own_case_ok(parts[0], rec):
+                    raise ownphotos.Gone
+                try:
+                    self.send(200, own_image(photo[1]), "image/jpeg")
+                    return OWN_PHOTOS.sent(rec, parts[2])
+                except (ImmichError, RuntimeError) as e:
+                    log(f"Eigene Fotos: Bild nicht lieferbar ({type(e).__name__})")
+                    return self.send(502, {"error": "image"})
+            if method == "POST" and len(parts) == 2 and parts[1] == "report":
+                allowed = [kiosk.get("publicUrl"), kiosk.get("shareUrl")] if kiosk else []
+                OWN_PHOTOS.report(parts[0], self.small_body(ownphotos.REPORT_BYTES), allowed, kid, own_pil())
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                return self.end_headers()
+        except ownphotos.Gone:
+            return self.send(410, {"error": "case"})
+        except ownphotos.BadReport as e:
+            return self.send(422, {"error": str(e)})
+        return self.send(404, {"error": "nicht gefunden"})
+
     def internal_key(self):
         """Bearer SMART_HUB_API_KEY prüfen. Ohne Schlüssel im Container 404, falscher Schlüssel 401; sendet die Antwort selbst."""
         if not SMART_HUB_API_KEY:
@@ -11139,6 +12714,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": "invalid"})
             return False, None
 
+    def internal_contact_page(self, method, cid):
+        """GET /api/internal/contact-page/<Kontakt>: {"url"} mit Schlüssel, nur für Marken im Abgleich und Kontakte aus dem Adressbuch.
+        404 auch, wenn die Homepage nicht offen ist. Protokolliert ohne Link."""
+        caller, err = CONTACT_HUB.caller(self.headers.get("Authorization"), self.headers.get(contacthub.BRAND_HEADER))
+        if not caller:
+            return self.send(400 if err == "brand" else 401, {"error": err})
+        if method != "GET":
+            return self.send(405, {"error": "method"})
+        if not CONTACT_SYNC.on(caller):
+            return self.send(403, {"error": "syncOff"})
+        page = CONTACT_SMART.get(cid).get("page") if CONTACT_BOOK.contact(cid) else None
+        if not page or page_state(cid, page) != "on":
+            return self.send(404, {"error": "nicht gefunden"})
+        act(f"Homepage: {BRAND_LABELS.get(caller, caller)} hat den Link von {CONTACT_SMART.name(cid)} abgerufen")
+        return self.send(200, {"url": page_url(page)})
+
     def internal_contacts(self, method, path, q):
         """Drehscheibe (contacts.handle_internal, hub=True): GET <kind>?since=, PUT <kind>/<uuid4>, POST contacts/hint.
         Die Marke kommt aus dem eigenen Schlüssel oder, mit dem gemeinsamen, aus X-Contacts-Brand. Nach einem übernommenen PUT erfahren es alle Marken (Hinweis)."""
@@ -11200,7 +12791,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def contact_smart_api(self, method, sub):
         """Smart-Daten der Kontakte (nur Smart-Album): GET alles; POST incomplete, PUT/DELETE incomplete/<id>;
-        POST <id>/face|rel|pic|sa|greet|name|share|access; GET <id>/views."""
+        POST <id>/face|rel|pic|sa|greet|name|share|access|group; GET <id>/views."""
         ok, b = self.contact_body(method)
         if not ok:
             return
@@ -11227,6 +12818,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(201 if method == "POST" else 200, {"item": rec, "complete": full})
             if method == "GET" and len(sub) == 2 and sub[1] == "views":
                 return self.send(200, contact_views("contact", sub[0]))
+            if method == "GET" and len(sub) == 2 and sub[1] == "page":  # ganzer Link, erst beim Klick auf Kopieren oder Öffnen
+                page = CONTACT_SMART.get(sub[0]).get("page")
+                return self.send(200, {"url": page_url(page)}) if page else self.send(404, {"error": "Keine Homepage"})
+            if method == "GET" and len(sub) == 2 and sub[1] == "grants":  # eigene Abfrage: der Reiter wartet nicht auf die Marken
+                if not CONTACT_SMART.name(sub[0]):
+                    raise contactsmart.Missing("Kontakt nicht gefunden")
+                return self.send(200, {"brands": contact_grants(sub[0])})
             if len(sub) != 2 or method != "POST":
                 return self.send(405 if len(sub) <= 2 else 404, {"error": "method" if len(sub) <= 2 else "nicht gefunden"})
             cid, what = sub
@@ -11235,8 +12833,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise contactsmart.Missing("Kontakt nicht gefunden")
             if what == "share":
                 return self.send(200, contact_share_code("contact", cid))
+            if what == "group":
+                return self.send(200, contact_to_group(cid))
+            if what == "pagemail":
+                missing = hp_mail_missing(cid)
+                if missing:
+                    return self.send(400, {"error": missing})
+                try:
+                    ok = hp_mail(cid, limit=False)
+                except mailer.MailError as e:
+                    return self.send(502, {"error": str(e)})
+                return self.send(200, {"ok": True}) if ok else self.send(409, {"error": "Der Kontakt wurde gerade geändert. Bitte nochmals versuchen."})
             if what == "access":
-                label = {"overview": "Albumübersicht", "page": "Persönliche Seite"}.get(b.get("what"), "")
+                label = {"overview": "Albumübersicht", "page": "Persönliche Homepage"}.get(b.get("what"), "")
                 act(f"Kontakte: {name}, {label}: {contact_access('contact', cid, b)}")
                 return self.send(200, {"ok": True})
             if what == "face":

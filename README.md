@@ -15,6 +15,7 @@ with see them through their link.
 | Smart albums | Person, place, period, folder or combination; AND, OR and "not"; exact or "add only" |
 | Sharing | Share albums with contacts and groups, with link, password and expiry date; each of them gets one overview page with all their albums |
 | Contacts and groups | One address book for the people you share with: people groups, relationships, notes, birthday, access and views, block a contact, requests for access |
+| Personal homepage | Each contact can get one page with everything you share with them, and may make something from the photos |
 | Upload areas | A link where guests hand in photos and videos; you check them and take them into an album or folder |
 | ZIP downloads | Send a selection as one download link, with password, expiry date and without GPS data |
 | Public gallery | Optional: chosen albums on a public page, by folder, as a timeline or as tiles |
@@ -52,7 +53,7 @@ Give it these permissions:
 
 | Area | Permissions |
 |---|---|
-| People | `person.read` |
+| People | `person.read`; `person.statistics` for the number of photos per person |
 | Users | `user.read` |
 | Search photos | `asset.read` |
 | Albums | `album.create`, `album.read`, `album.update`, `album.delete` |
@@ -129,7 +130,7 @@ One container runs three separate web servers:
 | Port | What | Who opens it | Sign-in |
 |---|---|---|---|
 | 8080 | Admin | only you | password + authenticator code |
-| 8081 | Overview pages (`/s/<code>`), ZIP downloads (`/og/zip/…`), upload areas (`/og/up/…`) | the people you share with | none; only valid codes and links, lockout after failed tries, optional password |
+| 8081 | Overview pages (`/s/<code>`), personal homepages (`/p/…`), ZIP downloads (`/og/zip/…`), upload areas (`/og/up/…`) | the people you share with | none; only valid codes and links, lockout after failed tries, optional password |
 | 8082 | Public gallery (optional) | everyone | none |
 
 The public servers know none of the admin functions. Don't put port 8080 on the internet,
@@ -155,8 +156,8 @@ TRUSTED_PROXIES=172.18.0.1                     # your proxy's IP as the containe
 `TRUSTED_PROXIES` lets the sign-in and code lockout see the real visitor's address from
 `X-Real-IP` / `X-Forwarded-For`. Without it, all visitors look like the proxy.
 
-ZIP downloads and upload areas use the address in `SHARE_URL`. If that host leads to Immich itself, let the reverse
-proxy send the path `/og/` to port 8081 and everything else to Immich. Uploads arrive in parts of 8 MB; the
+ZIP downloads, upload areas and personal homepages use the address in `SHARE_URL`. If that host leads to Immich itself, let the
+reverse proxy send the paths `/og/` and `/p/` to port 8081 and everything else to Immich. Uploads arrive in parts of 8 MB; the
 proxy must let them through (in nginx: `client_max_body_size 10m;`).
 
 ## Upload areas and ZIP downloads
@@ -174,6 +175,24 @@ On request, each photo gets the description "Hochgeladen von …" (German for "u
 smaller previews, optionally with a password, without GPS data and with neutral file names. Expired files are deleted automatically.
 
 Both are stored in `./data`, so plan for the space: ZIP files until they expire, uploads until you take them over or delete them. The limits are in [All settings](#all-settings).
+
+## Personal homepage
+
+Every contact can have a page of their own with the albums you share with them, your greeting and a way to send you requests.
+Open a contact, tab **Access**, to copy the link, open the page or send it by e-mail. The link contains a key, so treat it like
+a password. **New link** makes the old one invalid.
+
+What you need:
+
+- `SHARE_URL` must reach port 8081 under the path `/p/`, see [above](#ports-and-reverse-proxy). Without it the link leads nowhere.
+- `OWNER_NAME` is the name guests read, for example "Kim will look at your request". Empty = neutral texts without a name.
+- E-mail (`SMTP_HOST`, `SMTP_FROM`) to send the link. Without it you copy the link and send it yourself.
+
+**Make something from it.** Guests can choose photos from the albums you share with them and turn them into a puzzle, a collage or
+a puzzle booklet. This only works together with other tools of the family (Puzzle, Collage, Fold-Image) in versions that
+support it, and not all of these are published yet. Puzzle and Collage are connected as a kiosk: create it under **Kiosks** in the
+administration and set `SMART_HUB_URL` and `SMART_HUB_KIOSK_API_KEY` in the kiosk. Fold-Image uses `SMART_HUB_API_KEY`. Smart Albums only offers what is connected and ready; without
+these tools the page simply shows no such button. You can switch it off for each album when sharing.
 
 ## Photos in an external library
 
@@ -202,6 +221,7 @@ Everything below is off until you set it. Empty means off.
 | Album Creator | `TRIGGER_URL`, `TRIGGER_API_KEY` | run a folder album creator from the admin and set its schedule, see [below](#album-creator-trigger) |
 | Upload into folders | `UPLOAD_FOLDER_MAP`, a writable mount of the library | without it, upload areas offer only the target "Album" |
 | Family of Immich tools | `FAMILY_ID`, `FAMILY_SECRET`, `FAMILY_COOKIE_DOMAIN`, `SMART_HUB_API_KEY`, mounts `/family` and `/family-state` | one menu and one login across several Immich tools on subdomains of the same domain; shared links, statistics, jobs and log of all tools in one place |
+| Name on personal homepages | `OWNER_NAME` | empty = neutral texts without a name |
 | Contacts for all tools | `SMART_HUB_API_KEY` (same value in every tool) | Settings › Sync contacts: switch each tool on and enter its internal address; Smart Albums keeps the address book, the others fetch it |
 
 ### Album Creator trigger
@@ -238,6 +258,7 @@ Feature switches (default on): `SOURCES_ENABLED`, `TAGS_ENABLED`, `SMART_TAGS_EN
 | `IMMICH_LIBRARY` | empty | path of the external library as Immich sees it; top folders below it are the gallery's albums. Only needed without `library.read` |
 | `SOURCE_PATHS` | empty | replacement if the key may not read libraries: `Name=/path,/path2;Name2=/path3` |
 | `SYNC_INTERVAL_MIN` | `30` | minutes between automatic syncs (change it later under Jobs) |
+| `STORE_PEOPLE_MIN` / `STORE_ALBUMS_MIN` | `60` / `60` | minutes between fetching people and albums from Immich into the local store (change it later under Jobs) |
 | `TZ` | `UTC` | time zone, e.g. `Europe/Zurich` |
 | `LOGIN_NAME` | empty | display name in the profile menu; empty = user name |
 | `SESSION_HOURS` | `12` | sign in again after this many hours |
@@ -261,6 +282,9 @@ docker compose pull && docker compose up -d
 
 Your albums, contacts and settings stay in `./data`. What changed: [CHANGELOG](app/CHANGELOG.md)
 or **About** in the app's menu.
+
+**From 1.3.0:** add the permission [`person.statistics`](#1-api-key) to your API key. For personal homepages, let your reverse proxy
+send the path `/p/` to port 8081 and, if you like, set `OWNER_NAME`, see [Personal homepage](#personal-homepage).
 
 **From 1.1.0:** if you use the family of Immich tools, rename `SHARES_API_KEY` to `SMART_HUB_API_KEY` in `.env` and take
 the new `compose.yaml`. The old name no longer works. For upload areas and ZIP downloads, add the
@@ -320,7 +344,7 @@ No dependencies besides Python 3.12 (Pillow for link previews is optional). The 
 ```bash
 python tests/test_app.py
 python tests/test_en_texts.py
-for t in family_settings family_status contacts contacthub contactimport contactsmart sharelinks zipdl hub jobs monitor; do python tests/test_$t.py; done
+for t in family_settings family_status contacts contacthub contactimport contactsmart sharelinks zipdl hub jobs monitor peoplecache slowlog ownphotos homepage board; do python tests/test_$t.py; done
 ```
 
 Run the app locally against the mock:

@@ -236,6 +236,11 @@ def album_json(a):
             "albumUsers": [{"user": USERS[u], "role": r} for u, r in a["users"].items() if u in USERS]}
 
 
+def album_dated(a):
+    """Wie Immich in der Liste und beim einzelnen Album: Zeitraum, sobald Fotos darin sind."""
+    return dict(album_json(a), **({"startDate": "2020-05-01T10:00:00.000Z", "endDate": "2024-06-02T10:00:00.000Z"} if a["assets"] else {}))
+
+
 def drop_album(aid):
     # wie in Immich: Links des Albums verschwinden mit
     ALBUMS.pop(aid, None)
@@ -523,8 +528,7 @@ class H(BaseHTTPRequestHandler):
             return self.out(200, [album_json(x) for x in ALBUMS.values() if aid in x["assets"] and not x.get("events")])
         if m == "GET" and parts == ["albums"]:
             LIST_CALLS["albums"] += 1
-            return self.out(200, [dict(album_json(x), startDate="2020-05-01T10:00:00.000Z", endDate="2024-06-02T10:00:00.000Z")
-                                  if x["assets"] else album_json(x) for x in ALBUMS.values() if not x.get("events")])  # fremde Alben sieht der Schlüssel nicht
+            return self.out(200, [album_dated(x) for x in ALBUMS.values() if not x.get("events")])  # fremde Alben sieht der Schlüssel nicht
         if m == "POST" and parts == ["albums"]:
             a = {"id": str(uuid.uuid4()), "name": body["albumName"], "desc": body.get("description", ""), "assets": set(), "users": {"u-events": "owner"} if key == "eventkey" else {ME: "owner"}, "events": key == "eventkey"}
             ALBUMS[a["id"]] = a; return self.out(201, album_json(a))
@@ -534,7 +538,7 @@ class H(BaseHTTPRequestHandler):
             if len(parts) == 2:
                 if m == "GET":
                     if q: return self.out(400, {"message": f"unbekannter Query-Parameter {q}"})
-                    return self.out(200, album_json(a))
+                    return self.out(200, album_dated(a))
                 if m == "PATCH" and "albumThumbnailAssetId" in body:
                     if body["albumThumbnailAssetId"] not in a["assets"]: return self.out(400, {"message": "Asset not in album"})
                     a["cover"] = body["albumThumbnailAssetId"]; a["coverSets"] = a.get("coverSets", 0) + 1

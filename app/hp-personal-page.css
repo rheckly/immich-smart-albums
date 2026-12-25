@@ -1,0 +1,137 @@
+/* hp-personal-page.css 1.3.0 (api 1) – Persönliche Homepage (Entscheid 238), Partner von hp-personal-page.js.
+   Gemeinsamer Baustein (Entscheid 191), Quelle immich-tools-template/bausteine/src/, Änderungen nur über «Marken Entwicklungen».
+   Konzept persönliche Homepage (Roger 24.12.2026), Masse nach GD O11: Kopf mit Logo B, links die Kästen pro Art mit drei Kacheln und «Mehr»,
+   rechts der Homepage-Text (Gruss, «Anfragen»); unter 900 px untereinander. Braucht common.css/app.css der Marke
+   (box, admT, admS, st, kCard, kiDlg, --accent, --card, --line, --muted, --warn). */
+/* Kopf: Logo, Name, Satz darunter (fällt unter 600 px weg) */
+.hpHome { display:flex; align-items:center; gap:10px; color:inherit; text-decoration:none; min-width:0; }
+.hpLogo { width:34px; height:34px; flex:none; }
+.hpLogo .a { fill:var(--accent); } .hpLogo .k { fill:var(--card); }
+.kLogo .hpLogo { width:56px; height:56px; }
+.hpTx { display:flex; flex-direction:column; min-width:0; line-height:1.2; }
+.hpName { font-weight:600; font-size:16px; }
+.hpTag { font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+@media (max-width:600px) { .hpTag { display:none; } }
+
+.hpWrap { max-width:1180px; margin:0 auto; padding:16px 16px 32px; }
+.hpTop { display:flex; flex-direction:column; gap:10px; margin-bottom:12px; }
+.hpTop .gHi { margin:4px 2px 0; }
+.gPage { max-width:640px; margin:0 auto; padding:16px 12px 32px; display:flex; flex-direction:column; gap:12px; }
+.gPage section.box { margin:0; }
+.gHi { font-size:24px; margin:4px 2px 2px; font-weight:600; }
+.gHead { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.gBtn { margin-top:10px; }
+.gNote { margin:-4px 2px 0; color:var(--muted); font-size:13px; }
+.gNote.pEmpty { margin:4px 2px; font-size:14px; }
+.gFoot { font-size:13px; color:var(--muted); text-align:center; border-top:1px solid var(--line); padding-top:12px; margin:24px 0 0; }
+.gFoot a { color:inherit; }
+.sect { font-size:13px; font-weight:600; color:var(--muted); margin:8px 2px 0; }
+.back { color:var(--muted); font-size:14px; }
+.kList { text-align:left; font-size:14px; margin:10px 0 4px; padding-left:20px; } .kList li { margin:4px 0; }
+.kv { display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; font-size:14px; margin:4px 0 10px; }
+.kv dt { color:var(--muted); } .kv dd { margin:0; overflow-wrap:anywhere; }
+.dz { background:var(--err) !important; border-color:var(--err) !important; color:#fff !important; }
+.box.on { border-color:var(--accent); }
+
+/* Kästen pro Art: Titel mit Anzahl, drei Kacheln und «Mehr» in einer Reihe */
+.pBox h2.admT { font-size:15px; margin:0; }
+.pHead { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.pHead > .gBtn { margin:0 0 0 auto; flex:none; }   /* 1.2.0: Knopf der Marke im Kopf (albumHead) */
+.pLoad { margin:4px 0; color:var(--muted); font-size:14px; }  /* 1.2.1: Muster wie hp-folders .hpf-spin */
+.pSpin { display:inline-block; width:12px; height:12px; margin-right:8px; vertical-align:-1px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:pSpin .8s linear infinite; }
+@keyframes pSpin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .pSpin { animation:none; } }
+.pLess { font-size:13px; color:var(--muted); }
+.pTiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin-top:10px; }
+.pTile { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.pLink { display:flex; flex-direction:column; gap:4px; color:inherit; text-decoration:none; min-width:0; }
+.pLink:hover .pTt { color:var(--accent); }
+.pImg { display:block; aspect-ratio:1; border-radius:8px; overflow:hidden; background:var(--line); }
+.pImg img { width:100%; height:100%; object-fit:cover; display:block; }
+.pTt { font-size:14px; font-weight:500; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.pTs { font-size:12.5px; color:var(--muted); }
+.pTile .gBtn { margin:2px 0 0; width:100%; height:32px; min-height:32px; padding:0 10px; }
+.pBox .pN { color:var(--muted); font-weight:inherit; }
+.pTs .st { vertical-align:baseline; }
+.pMore { aspect-ratio:1; align-items:center; justify-content:center; text-align:center; border:1px dashed var(--line);
+  border-radius:8px; background:none; color:inherit; font:inherit; cursor:pointer; text-decoration:none; padding:0; }
+.pMore:hover { border-color:var(--accent); } .pMoreT { font-weight:600; font-size:14px; }
+.pGroups { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+.pGroup { font-size:13px; color:var(--accent); text-decoration:none; } .pGroup:hover { text-decoration:underline; }
+@media (max-width:600px) { .pTiles { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+
+/* Eine Marke nicht erreichbar: gelber Hinweis, nie rot (wie hp-hint gesperrt) */
+.warnbox { margin:0; padding:10px 12px; border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line)); border-radius:10px;
+  background:color-mix(in srgb,var(--warn) 12%,var(--card)); font-size:14px; }
+
+/* Zwei Spalten: links die Kästen, rechts der Homepage-Text (bleibt beim Scrollen stehen); bis 900 px untereinander */
+.gHome { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,360px); gap:28px; align-items:start; }
+.gHome.solo { grid-template-columns:minmax(0,1fr); max-width:760px; }
+.gHome > .gPage { max-width:none; margin:0; padding:0; }
+.gHelp { padding:4px 4px 0; line-height:1.5; font-size:14.5px; }
+@media (min-width:901px) { .gHelp { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow-y:auto; overscroll-behavior:contain; padding-right:10px; scrollbar-width:thin; } }
+.gHelp h2 { font-size:15px; font-weight:600; margin:0 0 4px; }
+.gHelp .hLead { color:var(--muted); margin:0 0 6px; }
+.hSec { padding:12px 0 4px; border-top:1px solid var(--line); margin-top:10px; }
+.hSec h3 { font-size:15px; font-weight:600; margin:0 0 6px; }
+.hSec p { margin:0 0 8px; }
+.hSec p.h { color:var(--muted); font-size:13px; }
+.hBtns { display:flex; flex-wrap:wrap; gap:8px; } .hBtns .gBtn { margin:0; }
+.hGreetRow { flex-basis:100%; }   /* 1.2.0: eine Zeile pro Kiosk, wenn die Marke Knöpfe davor setzt */
+.hRow { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 0; }
+.hRow + .hRow { border-top:1px solid var(--line); } .hRow .gBtn { margin:0; flex:none; }
+.hTx { display:flex; flex-direction:column; min-width:0; } .hTx b { font-size:14px; font-weight:600; }
+.hTx .hS { font-size:13px; color:var(--muted); }
+.gBtn.small { height:30px; min-height:30px; padding:0 12px; font-size:13px; }
+.hGreet + .hReq { border-top:1px solid var(--line); }
+.reqForm { display:flex; flex-direction:column; gap:10px; margin-top:8px; }
+.hSteps { margin:0 0 8px; padding-left:22px; } .hSteps li { margin:0 0 6px; }
+.hKv { font-size:14px; gap:6px 16px; }
+/* 1.3.0 rechte Spalte (Mockup GD rechte-spalte.html, Entscheid 272): eine Zeile pro Marke mit (i) und kleinen Knöpfen */
+.gHelp h2 { margin-bottom:6px; }
+.gRow { padding:10px 0; border-top:1px solid var(--line); }
+.gTop { display:flex; align-items:center; gap:10px; min-height:30px; }
+.gTop b { flex:1; min-width:0; font-size:14px; font-weight:600; }
+.iBtn { flex:none; width:30px; height:30px; min-height:30px; padding:0; border-radius:50%; border:1px solid var(--line); background:var(--card);
+  color:var(--muted); font:italic 600 15px/1 Georgia,"Times New Roman",serif; cursor:pointer; }
+.iBtn:hover, .iBtn:focus-visible { border-color:var(--accent); color:var(--accent); }
+.gBtns { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; } .gBtns .gBtn { margin:0; }
+.st.dev { display:inline-block; border-color:var(--line); color:var(--muted); margin-top:4px; }
+.asked { font-size:13px; color:var(--ok); margin:6px 0 0; }
+/* Blade von rechts; unter 600 px ganze Breite */
+.shade { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:50; }
+.blade { position:fixed; top:0; right:0; bottom:0; width:420px; max-width:100%; background:var(--card); color:var(--text);
+  border-left:1px solid var(--line); box-shadow:-8px 0 30px rgba(0,0,0,.18); display:flex; flex-direction:column; z-index:51; }
+body.bladeOpen { overflow:hidden; }
+.bHd { display:flex; align-items:center; gap:10px; padding:12px 14px 12px 18px; border-bottom:1px solid var(--line); }
+.bHd h2 { flex:1; min-width:0; margin:0; font-size:17px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bX { flex:none; width:40px; height:40px; min-height:40px; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--card);
+  color:var(--text); font-size:22px; line-height:1; cursor:pointer; }
+.bBody { flex:1; overflow:auto; padding:16px 18px; line-height:1.5; font-size:14.5px; }
+.bBody .bTx { margin:0 0 8px; } .bBody .bHint { margin:10px 0 0; font-size:13px; color:var(--muted); }
+.bBody .warnbox { margin:0 0 12px; }
+.bBody .kiL { display:block; font-weight:600; font-size:14px; margin:0 0 6px; }
+.bBody textarea { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+  background:var(--bg, var(--card)); color:var(--text); resize:vertical; }
+.bBody textarea[aria-invalid="true"] { border-color:var(--err); }
+.bBody .err { color:var(--err); font-size:13px; margin:6px 0 0; }
+.steps { list-style:none; margin:12px 0; padding:0; display:grid; gap:12px; } .steps li { display:flex; gap:12px; }
+.steps .num { flex:0 0 26px; height:26px; border-radius:50%; background:var(--accent); color:var(--on-accent); font:600 13px/26px system-ui,sans-serif; text-align:center; }
+.steps b { font-size:14px; } .steps p { margin:2px 0 0; font-size:14px; color:var(--muted); }
+.bFt { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; padding:12px 18px; border-top:1px solid var(--line); }
+.bFt[hidden] { display:none; }
+.bFt .gBtn { margin:0; }
+.bFt a.gBtn { display:flex; align-items:center; justify-content:center; text-align:center; text-decoration:none; padding:7px 13px;
+  border:1px solid var(--line); border-radius:5px; color:inherit; }
+.bFt a.gBtn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+.bFt.devFt { display:block; font-size:13px; color:var(--muted); } .bFt.devFt .st { margin:0 6px 0 0; } .bFt.devFt .asked { margin:0 0 4px; }
+.done { text-align:center; padding:24px 4px; } .done .big { font-size:34px; color:var(--ok); } .done h3 { margin:6px 0 8px; font-size:18px; }
+@media (max-width:600px) {
+  .gBtns > .gBtn { flex:1 1 0; }
+  .blade { width:100%; border-left:0; box-shadow:none; }
+}
+@media (max-width:900px) {
+  .gHome { grid-template-columns:minmax(0,1fr); gap:18px; } .gHelp { padding:0 2px; }
+  .gHome.empty > .gHelp { order:-1; }  /* nichts geteilt: der Text direkt unter der Begrüssung */
+}
+@media (max-width:480px) { .gPage, .hpWrap { padding:12px 10px 24px; } .hKv { grid-template-columns:1fr; gap:0; } .hKv dd { margin-bottom:8px; } }

@@ -86,6 +86,18 @@ footer{grid-column:1/-1;color:var(--muted);font-size:1.3vh;display:flex;gap:2vh}
 footer span:last-child{margin-left:auto}
 .a{grid-column:1}.b{grid-column:2}.c{grid-column:3}
 .r3{grid-row:3}.r4{grid-row:4}
+/* Linke Spalte: Marken mit Unterzeilen brauchen mehr Höhe als Herkunft */
+.stack{grid-row:3/5;display:flex;flex-direction:column;gap:1.4vh;min-height:0;min-width:0}
+.stack .card{flex:1 1 0;min-height:15.5vh}.stack .card:first-child{flex:0 1 auto}.stack .card:first-child .fit{flex:0 1 auto}
+.mt.brands .row{padding:.12vh 0}
+/* Dienste einer Marke: zwei Spalten unter ihrer Zeile */
+.subs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0 1.8vh;padding:0 0 .8vh 3.6vh;font-size:1.45vh;color:var(--muted);cursor:pointer}
+.fit>[hidden]{display:none!important}
+.mt.brands .row small{color:var(--muted);font-size:1.45vh;margin-left:.8vh}.mt.brands .row small b{color:var(--text)}
+.subs span{display:flex;gap:.8vh;min-width:0}.subs i{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.subs b{color:var(--text);font-variant-numeric:tabular-nums}.subs em{font-style:normal;font-variant-numeric:tabular-nums;min-width:3vh;text-align:right}
+.mt.brands.f .subs{opacity:.45}.mt.brands.f .subs.on{opacity:1}
+.mt.brands .row:not([data-b]){cursor:default}.mt.brands .row .gen{color:var(--muted)}
 .fit{overflow:hidden;min-height:0;flex:1;align-content:start}
 .empty{color:var(--muted);padding:1vh 0}
 /* Markenfilter */
@@ -101,7 +113,7 @@ footer span:last-child{margin-left:auto}
 <body>
 <div class="board">
   <header>
-    <h1>Immich Tools</h1><span class="sub" id="sub">Apps + Öffentlich · alle Marken</span>
+    <h1>Immich Tools</h1><span class="sub" id="sub">Alle Websites · alle Marken</span>
     <span class="seg" id="zeit"><span data-z="heute">Heute</span><span data-z="7">7 Tage</span><span data-z="30">30 Tage</span></span>
     <span class="seg" id="theme"><span data-t="light">Hell</span><span data-t="dark">Dunkel</span></span>
     <span class="flt" id="flt" hidden title="Filter aufheben">Filter: <b id="fltN"></b> ×</span>
@@ -117,15 +129,17 @@ footer span:last-child{margin-left:auto}
 
   <section class="card kpis" id="kpis"></section>
 
-  <section class="card a r3">
+  <div class="stack a">
+  <section class="card">
     <h2>Marken <small data-p="Besucher ">Besucher heute</small></h2>
     <div class="mt brands fit" id="brands"></div>
   </section>
 
-  <section class="card a r4">
+  <section class="card">
     <h2>Herkunft<span class="sc" data-s="countries"></span> <small data-p="Besucher ">Besucher heute</small></h2>
     <div class="mt fit" id="countries"></div>
   </section>
+  </div>
 
   <section class="card b r3">
     <h2><span id="chartT">Verlauf heute</span><span class="sc" data-s="series"></span><span class="seg" id="verlauf"><span data-v="heute">Heute</span><span data-v="24h">24 h</span></span> <small id="chartU">pro Stunde</small></h2>
@@ -162,8 +176,10 @@ const BRANDS=['smart-album','mosaic','collage','reel','face-timelapse','puzzle',
 let MARKE=BRANDS.includes(P.get('marke'))?P.get('marke'):'';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const B={'smart-album':'Smart-Album',mosaic:'Mosaik',collage:'Collage',reel:'Reels','face-timelapse':'Face-Timelapse',puzzle:'Puzzle',booklet:'Booklet',duplicates:'Duplicates','fold-image':'Fold-Image',events:'Events',immich:'Immich'};
-const col=k=>B[k]?`var(--b-${k})`:'var(--muted)';
+const B={'smart-album':'Smart-Album',mosaic:'Mosaik',collage:'Collage',reel:'Reels','face-timelapse':'Face-Timelapse',puzzle:'Puzzle',booklet:'Booklet',duplicates:'Duplicates','fold-image':'Fold-Image',events:'Events',immich:'Immich',help:'Help'};
+// Unterzeilen der Markentabelle, gleiche Wörter wie im Live-Ticker
+const SUB={'album-overview':'Album Overview','personal-site':'Personal Site',zip:'ZIP-Download',upload:'Upload-Bereich',gallery:'Public Gallery',help:'Help',rest:'Übriges'};
+const col=k=>BRANDS.includes(k)?`var(--b-${k})`:'var(--muted)';
 const dot=k=>`<span class="dot" style="background:${col(k)}"></span>`;
 const pct=(n,t)=>t?Math.round(n/t*100)+' %':'–';
 const FLAG=cc=>/^[a-z]{2}$/.test(cc)?`<img class="flag" src="/board/flag/${cc}.png?k=${encodeURIComponent(K)}" alt="">`:'<span class="flag"></span>';
@@ -181,7 +197,7 @@ function setSeg(){
   for(const s of $('verlauf').children)s.classList.toggle('on',s.dataset.v===VERLAUF);
   $('verlauf').hidden=ZEIT!=='heute';
   $('flt').hidden=!MARKE;$('fltN').textContent=B[MARKE]||'';
-  $('sub').textContent='Apps + Öffentlich · '+(MARKE?B[MARKE]:'alle Marken');
+  $('sub').textContent='Alle Websites · '+(MARKE?B[MARKE]:'alle Marken');
   $('brands').classList.toggle('f',!!MARKE);
   document.documentElement.dataset.theme=THEME;
   const q=new URLSearchParams(location.search);q.set('zeit',ZEIT);q.set('theme',THEME);
@@ -199,7 +215,7 @@ $('theme').onclick=e=>{const t=e.target.dataset.t;if(!t)return;THEME=t;setSeg();
 $('verlauf').onclick=e=>{const v=e.target.dataset.v;if(!v||v===VERLAUF)return;VERLAUF=v;setSeg();load()};
 // Marke anklicken filtert das Board, zweiter Klick (oder der Filter oben) zeigt wieder alle
 function setMarke(b){MARKE=b===MARKE?'':b;setSeg();load(true)}
-$('brands').onclick=e=>{const r=e.target.closest('.row[data-b]');if(r)setMarke(r.dataset.b)};
+$('brands').onclick=e=>{const r=e.target.closest('[data-b]');if(r)setMarke(r.dataset.b)};
 $('flt').onclick=()=>setMarke(MARKE);
 // Kennzeichnung je Kachel: «alle Marken», wenn Umami dort nicht nach Marke filtert; «nach Adresse» für Echtzeit
 function scopes(sc){sc=sc||{};
@@ -235,8 +251,11 @@ function renderLive(l){
 function renderBrands(list){
   const tot=list.reduce((s,b)=>s+b.visitors,0),max=Math.max(1,...list.map(b=>b.visitors));
   $('brands').innerHTML=`<div class="head"><span>Marke</span><span style="text-align:right">Besucher</span><span style="text-align:right">Aufrufe</span><span></span></div>`+
-    (list.map(b=>`<div class="row${b.brand===MARKE?' on':''}" data-b="${esc(b.brand)}"><span class="bg" style="width:${b.visitors/max*100}%;background:${col(b.brand)}"></span>${dot(b.brand)}<span>${esc(B[b.brand]||b.brand)}</span><span class="n">${n0(b.visitors)}</span><span class="n" style="font-weight:400">${n0(b.views)}</span><span class="p">${pct(b.visitors,tot)}</span></div>`).join('')||'<div class="empty">Noch keine Besucher</div>');
+    (list.map(b=>`<div class="row${b.brand===MARKE?' on':''}"${BRANDS.includes(b.brand)?` data-b="${esc(b.brand)}"`:''}><span class="bg" style="width:${b.visitors/max*100}%;background:${col(b.brand)}"></span>${dot(b.brand)}<span${b.brand==='help'?' class="gen"':''}>${b.brand==='help'?'Help (allgemein)':esc(B[b.brand]||b.brand)+subOne(b)}</span><span class="n">${n0(b.visitors)}</span><span class="n" style="font-weight:400">${n0(b.views)}</span><span class="p">${pct(b.visitors,tot)}</span></div>`+subRows(b)).join('')||'<div class="empty">Noch keine Besucher</div>');
 }
+// ein einziger Dienst steht neben dem Markennamen, mehrere stehen darunter
+const subOne=b=>(b.subs||[]).length===1?` <small>${esc(SUB[b.subs[0].key]||b.subs[0].key)} <b>${n0(b.subs[0].visitors)}</b></small>`:'';
+const subRows=b=>(b.subs||[]).length>1?`<div class="subs${b.brand===MARKE?' on':''}" style="grid-template-rows:repeat(${Math.ceil(b.subs.length/2)},auto)" data-b="${esc(b.brand)}" title="Besucher und Aufrufe; wer mehrere Dienste nutzt, zählt bei jedem">${b.subs.map(s=>`<span><i>${esc(SUB[s.key]||s.key)}</i><b>${n0(s.visitors)}</b><em>${n0(s.views)}</em></span>`).join('')}</div>`:'';
 function renderCountries(list){
   const tot=list.reduce((s,c)=>s+c.visitors,0),max=Math.max(1,...list.map(c=>c.visitors));
   $('countries').innerHTML=list.map(c=>`<div class="row"><span class="bg" style="width:${c.visitors/max*100}%;background:var(--visitors)"></span>${FLAG(c.cc)}<span>${esc(land(c.cc))}</span><span class="n">${n0(c.visitors)}</span><span class="p">${pct(c.visitors,tot)}</span></div>`).join('')||'<div class="empty">Noch keine Besucher</div>';

@@ -2,6 +2,49 @@
 
 Newest version first. The app reads its version from the first heading.
 
+## 1.4.0 – 2026-12-25
+**Before you update:** add the permission `person.statistics` to your Immich API key, it is needed for the number of photos per
+person. Everything else is optional, and your links, passwords and shared albums stay as they are.
+
+**Step by step**
+1. In Immich, open the API key and add `person.statistics`.
+2. Update as usual: `docker compose pull && docker compose up -d`.
+3. Only for personal homepages: if `SHARE_URL` leads to Immich itself, let your reverse proxy send the path `/p/` to port 8081, as
+   for `/og/`. Without it the links to the homepages do not open.
+4. If you like, take the new line `OWNER_NAME` from `compose.yaml` and set it in `.env`: guests then read your name on their homepage,
+   for example "Kim will look at your request". Without it the texts are neutral.
+
+**Works only together with other tools:** "Make something from it" needs Puzzle, Collage or Fold-Image in a version that supports it,
+and not all of these versions are published yet. Puzzle and Collage are connected as a kiosk ("Kiosks" in the administration; the
+kiosk then needs `SMART_HUB_URL` and `SMART_HUB_KIOSK_API_KEY`), Fold-Image uses `SMART_HUB_API_KEY`. Until then the page shows no
+such button, and everything else works without them.
+
+**Backup and going back:** make a copy of the data folder before you update. To go back, stop the container, put the copy back and set
+the image to `:1.3.0` in `compose.yaml`.
+
+- `NEW` **Personal homepage:** every contact can have a page of their own with shared albums, invitations, your greeting and
+  requests. Copy, open or e-mail the link in the contact's "Access" tab. "New link" makes the old one invalid. Sending by
+  e-mail needs the e-mail settings; otherwise the app says what is missing.
+- `NEW` **Make something from it:** guests choose photos from the albums shared with them and turn them into a puzzle or a collage, or
+  request a puzzle booklet, which is only made after you agree. You can switch this off for each album. Puzzle and Collage
+  receive neither the name nor the album.
+- `NEW` **Your name in the texts:** `OWNER_NAME` sets the name guests read on their homepage.
+- `NEW` **Share with contacts and groups:** you now choose contacts and groups everywhere, including those you have not shared
+  anything with yet. "All contacts" is a group of its own that also includes future contacts.
+- `NEW` **Smart albums of the type "People group":** albums with two or more people, and a filter by type in every album list.
+- `NEW` The album overview of a contact also shows the albums of their groups; the overview of a group lists its members.
+- `NEW` Contact, tab "Shared": links from other connected tools too, with their views in the statistics.
+- `NEW` Turn a contact into a people group; albums, links, password and access stay.
+- `NEW` **Faster lists:** people and albums come from a local store that is refreshed every hour. The page shows how old it is, has a
+  "Sync now" button and keeps working when Immich is not reachable.
+- `NEW` Log: slow requests to Immich and slow pages are listed with their duration, without names or search texts.
+- `CHG` Members, photo selection and access of groups are simpler: to give a group photos, share a smart album with it.
+- `CHG` Profile pictures are chosen from the photos you share with the contact.
+- `CHG` Blocked contacts can no longer open their album overview either.
+- `FIX` Upload areas: taking photos into an existing album also works with Immich 3.
+- `FIX` New or changed albums no longer disappear from the lists until the next run.
+- `FIX` Sharing: a contact with several codes no longer gets the same link twice.
+
 ## 1.3.0 – 2026-12-23
 **Before you update:** People become contacts. If you already use "People", you transfer your people, groups and relationships
 once yourself, with a checklist. Nothing happens on its own, and until then everything keeps working as before.

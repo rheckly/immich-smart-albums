@@ -3,7 +3,7 @@ Umami-Board (Prototyp, 1.0.182): Vollbildseite /board für den Pi, ohne Smart-An
 
 * Zugang nur mit dem Schlüssel BOARD_KEY in der Adresse (/board?k=…); fehlt er oder ist er falsch: 404.
 * Der Server liest Umami mit dem API-Schlüssel UMAMI_BOARD_API_KEY (Benutzer nur mit Leserecht); ohne Schlüssel
-  meldet er sich mit UMAMI_BOARD_USER / UMAMI_BOARD_PASSWORD an. Er holt beide Websites («Apps», «Öffentlich») und gibt der Seite ein einziges JSON (/board/data).
+  meldet er sich mit UMAMI_BOARD_USER / UMAMI_BOARD_PASSWORD an. Er holt die Websites («Apps», «Öffentlich», freiwillig «Hilfe») und gibt der Seite ein einziges JSON (/board/data).
 * Zwischenspeicher: Echtzeit 10 s, heute 60 s, 7 und 30 Tage 10 Min.
 * Gibt nur Summen weiter: nie Token, Sitzungs-IDs, Codes, Titel oder Namen. Pfade werden auf bekannte Formen gekürzt.
 
@@ -32,7 +32,8 @@ PASSWORD = os.environ.get("UMAMI_BOARD_PASSWORD", "")
 API_KEY = os.environ.get("UMAMI_BOARD_API_KEY", "")
 # Website-IDs: eigene Variablen fürs Board, sonst die schon vorhandenen des Stacks
 SITES = {"apps": os.environ.get("UMAMI_WEBSITE_APPS") or os.environ.get("UMAMI_WEBSITE_ID", ""),
-         "public": os.environ.get("UMAMI_WEBSITE_PUBLIC") or os.environ.get("UMAMI_PUBLIC_ID", "")}
+         "public": os.environ.get("UMAMI_WEBSITE_PUBLIC") or os.environ.get("UMAMI_PUBLIC_ID", ""),
+         "help": os.environ.get("UMAMI_WEBSITE_HELP", "")}  # Hilfe-Website: kein Tag, Marke steht im Pfad; leer = ohne Hilfe
 PROXY_HEADERS = ("X-Real-IP", "X-Forwarded-For", "Forwarded")
 TIMEOUT = 10
 
@@ -42,6 +43,13 @@ HOSTS = {"smart-album": "smart-album", "mosaik": "mosaic", "mosaic": "mosaic", "
          "reels": "reel", "face-timelapse": "face-timelapse", "timelapse": "face-timelapse", "puzzle": "puzzle",
          "booklet": "booklet", "duplicates": "duplicates", "fold-image": "fold-image", "events": "events", "eventadmin": "events", "myevents": "events", "immich": "immich",
          "links": "", "public": "smart-album"}
+# Hilfe-Website: Bereich im Pfad (/de/<bereich>/…) -> Marke; alles andere sind allgemeine Seiten (Marke «help»)
+HELP = {"smart-albums": "smart-album", "smart-album": "smart-album", "mosaic": "mosaic", "mosaik": "mosaic", "collage": "collage",
+        "reels": "reel", "reel": "reel", "face-timelapse": "face-timelapse", "puzzle": "puzzle", "booklet": "booklet",
+        "duplicates": "duplicates", "fold-image": "fold-image", "events": "events"}
+# Dienste von Smart-Album als Unterzeilen der Markentabelle, erkannt am Pfad
+SERVICES = ("album-overview", "personal-site", "zip", "upload")
+LIST_MAX = 5000  # Zeichen einer Pfadliste in der Adresse der Abfrage (Proxys nehmen meist höchstens 8 KB)
 LINK_BARE = ("/link/", "/link/hinweis")  # ohne Marken-Stufe: nur der alte NPM-Tracker der Smart-Übersichten
 STEPS = ["fotos", "gestalten", "teilen"]
 EVENTS = ["Erstellt", "Geteilt", "Gespeichert", "Like", "Hinweis"]
@@ -215,6 +223,33 @@ def brand_of(host, path, tag=""):
     return HOSTS.get(first, "")
 
 
+def help_brand(path):
+    """Marke einer Seite der Hilfe-Website, «help» für allgemeine Seiten."""
+    m = re.match(r"^/[a-z]{2}/([a-z-]+)(/|$)", path or "")
+    return HELP.get(m.group(1), "help") if m else "help"
+
+
+def service_of(path):
+    """Dienst von Smart-Album zu einem öffentlichen Pfad, "" = übrige Seiten."""
+    m = re.match(r"^/link/smart-album/([a-z-]+)$", path or "")
+    if m and m.group(1) in SERVICES:
+        return m.group(1)
+    return "gallery" if re.match(r"^/galerie/(smart-album/|foto$|$)", path or "") else ""
+
+
+def path_filter(paths):
+    """Umami-Filter «einer dieser Pfade», die häufigsten zuerst und höchstens LIST_MAX Zeichen. None = keiner."""
+    out, size = [], 0
+    for p in sorted(paths, key=lambda x: -paths[x]):
+        size += len(urllib.parse.quote_plus(p)) + 3
+        if "," in p:  # trennt bei Umami die Werte
+            continue
+        if size > LIST_MAX:
+            break
+        out.append(p)
+    return {"path": "eq." + ",".join(out)} if out else None
+
+
 def step_of(path, event=""):
     """Kurzer Schritt-Text, ohne Codes. Unbekannte Pfade werden auf die erste Stufe gekürzt."""
     if event:
@@ -229,13 +264,13 @@ def step_of(path, event=""):
         return "Kiosk · " + ({"": "Start"}.get(m.group(1)) or m.group(1).capitalize())
     if p in LINK_BARE:  # /link/ ohne Marke (alter NPM-Tracker), vor /link/<marke>/
         return "Hinweis" if p.endswith("hinweis") else "Link geöffnet"
-    m = re.match(r"^/link/[a-z-]+/([a-z]*)$", p)
+    m = re.match(r"^/link/[a-z-]+/([a-z-]*)$", p)
     if m:
         return {"": "Link geöffnet", "hinweis": "Hinweis", "kiosk": "Link geöffnet (Kiosk)", "zip": "ZIP-Download",
-                "upload": "Upload-Bereich"}.get(m.group(1), "Link")
+                "upload": "Upload-Bereich", "personal-site": "Personal Site", "album-overview": "Album Overview"}.get(m.group(1), "Link")
     m = re.match(r"^/galerie/[a-z-]+/([a-z]*)$", p)
     if m:
-        return "Galerie · Foto" if m.group(1) == "foto" else "Galerie"
+        return "Public Gallery · Foto" if m.group(1) == "foto" else "Public Gallery"
     m = re.match(r"^/app/([a-z0-9-]{0,30})$", p)
     if m:
         return "App · " + (m.group(1).replace("-", " ").capitalize() or "Start")
@@ -271,6 +306,10 @@ def sites():
     return [s for s in SITES.values() if s]
 
 
+def is_help(site):
+    return bool(site) and site == SITES.get("help")
+
+
 def each_site(fn):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         return list(ex.map(fn, sites()))
@@ -279,20 +318,25 @@ def each_site(fn):
 # ------------------------------------------------------------------ Abschnitte
 
 def realtime():
-    """Letzte 30 Min. beider Websites: jetzt aktiv (5 Min.) je Marke und der Ticker."""
+    """Letzte 30 Min. aller Websites: jetzt aktiv (5 Min.) je Marke und der Ticker."""
     def one(site):
         try:
             active = num((UMAMI.get(f"/api/websites/{site}/active") or {}).get("visitors"))
         except RuntimeError:
             active = 0
-        rt = UMAMI.get(f"/api/realtime/{site}") or {}
-        return active, rt.get("events") or []
+        try:
+            rt = UMAMI.get(f"/api/realtime/{site}") or {}
+        except RuntimeError:
+            if not is_help(site):
+                raise
+            rt = {}  # ohne Hilfe weiter; den Grund meldet period_data
+        return is_help(site), active, rt.get("events") or []
 
     res = each_site(one)
-    active = sum(a for a, _ in res)
+    active = sum(a for _, a, _ in res)
     cut = time.time() - 300
     by, ticks = {}, []
-    for _, events in res:
+    for hlp, _, events in res:
         for e in events:
             host = field(e, "hostname", "host")
             path = field(e, "urlPath", "url_path", "url")
@@ -300,13 +344,15 @@ def realtime():
             kind = field(e, "__type", "type")
             if kind == "session":
                 continue
-            brand = brand_of(host, path, field(e, "tag", "eventTag"))
+            brand = help_brand(path) if hlp else brand_of(host, path, field(e, "tag", "eventTag"))
             at = parse_time(field(e, "createdAt", "created_at", "timestamp"))
             sid = field(e, "sessionId", "session_id")
             if at and at >= cut and brand and sid:
                 by.setdefault(brand, set()).add(sid)
+            if hlp and name:  # Ereignisse der Hilfe (z. B. Suche) nicht zusätzlich zur Seite zeigen
+                continue
             ticks.append({"t": at, "cc": str(field(e, "country") or "").lower()[:2], "brand": brand,
-                          "step": step_of(path, name if kind != "pageview" else ""),
+                          "step": ("Allgemein" if brand == "help" else "Help") if hlp else step_of(path, name if kind != "pageview" else ""),
                           "device": {"mobile": "Handy", "tablet": "Tablet", "desktop": "Desktop", "laptop": "Laptop"}.get(
                               str(field(e, "device")).lower(), "")})
     ticks.sort(key=lambda x: x["t"] or 0, reverse=True)
@@ -379,21 +425,41 @@ def period_data(period, verlauf="heute", brand=""):
     extra = {"tag": "eq." + brand} if brand else {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
     try:
-        f_cur = [pool.submit(stats, s, start, end, extra) for s in sites()]
-        f_prev = [pool.submit(stats, s, pstart, pend, extra) for s in sites()]
-        f_tag = [] if brand else [pool.submit(metrics, s, "tag", start, end) for s in sites()]
-        f_cc = [pool.submit(metrics, s, "country", start, end, extra) for s in sites()]
-        f_ev = [pool.submit(metrics, s, "event", start, end, extra) for s in sites()]
+        # Hilfe-Website: ohne Tag, Marke über die Pfade. Fehlt der Zugriff, zeigt das Board alles andere trotzdem.
+        hsite, help_error, hpaths, hprev = SITES.get("help") or "", "", {}, {}
+        if hsite:
+            try:
+                f_h = pool.submit(metrics, hsite, "path", pstart, pend) if brand else None
+                hpaths = metrics(hsite, "path", start, end)
+                hprev = f_h.result() if f_h else {}
+            except RuntimeError as e:
+                hsite, help_error = "", str(e)
+        ids = [s for s in sites() if not is_help(s)]
+        hby = {}
+        for p, n in hpaths.items():
+            hby.setdefault(help_brand(p), {})[p] = n
+        # je Website der passende Filter; ohne Hilfe-Seiten dieser Marke fällt die Hilfe weg
+        hx = path_filter(hby.get(brand, {})) if brand else {}
+        hxp = path_filter({p: n for p, n in hprev.items() if help_brand(p) == brand}) if brand else {}
+        jobs = [(s, extra) for s in ids] + ([(hsite, hx)] if hsite and hx is not None else [])
+        jobs_prev = [(s, extra) for s in ids] + ([(hsite, hxp)] if hsite and hxp is not None else [])
+        f_cur = [pool.submit(stats, s, start, end, x) for s, x in jobs]
+        f_prev = [pool.submit(stats, s, pstart, pend, x) for s, x in jobs_prev]
+        f_tag = [] if brand else [pool.submit(metrics, s, "tag", start, end) for s in ids]
+        f_cc = [pool.submit(metrics, s, "country", start, end, x) for s, x in jobs]
+        f_ev = [pool.submit(metrics, s, "event", start, end, extra) for s in ids]
         f_path = pool.submit(metrics, SITES["public"], "path", start, end) if SITES["public"] else None
-        f_ser = [pool.submit(series, s, sstart, end, unit, extra) for s in sites()]
-        f_val = {(ev, prop): [pool.submit(event_values, s, ev, prop, start, end, extra) for s in sites()]
+        f_ser = [pool.submit(series, s, sstart, end, unit, x) for s, x in jobs]
+        f_val = {(ev, prop): [pool.submit(event_values, s, ev, prop, start, end, extra) for s in ids]
                  for ev, prop in (("Erstellt", "quelle"), ("Geteilt", "quelle"), ("Hinweis", "grund"))}
 
         tags = {}
         for f in f_tag:
             tags = add(tags, f.result())
         present = [b for b in BRANDS if tags.get(b)]
-        f_brand = {b: [pool.submit(stats, s, start, end, {"tag": "eq." + b}) for s in sites()] for b in present}
+        f_brand = {b: {s: pool.submit(stats, s, start, end, {"tag": "eq." + b}) for s in ids} for b in present}
+        f_help = {} if brand or not hsite else {
+            b: pool.submit(stats, hsite, start, end, x) for b, x in ((b, path_filter(ps)) for b, ps in hby.items()) if x}
 
         cur = sum_stats([f.result() for f in f_cur])
         prev = sum_stats([f.result() for f in f_prev])
@@ -408,6 +474,13 @@ def period_data(period, verlauf="heute", brand=""):
             v, s = f.result()
             views, visitors = add(views, v), add(visitors, s)
         paths = f_path.result() if f_path else {}
+        services = {}  # Smart-Album je Dienst; übrige Seiten der Website «Öffentlich» unter ""
+        if "smart-album" in present:
+            for p, n in paths.items():
+                if brand_of("", p) in ("", "smart-album"):
+                    services.setdefault(service_of(p), {})[p] = n
+        f_serv = {k: pool.submit(stats, SITES["public"], start, end, {**x, "tag": "eq.smart-album"})
+                  for k, x in ((k, path_filter(ps)) for k, ps in services.items()) if x}
         values = {}
         for k, fs in f_val.items():
             acc = {}
@@ -418,9 +491,24 @@ def period_data(period, verlauf="heute", brand=""):
                     pass
             values[k[0]] = acc
         brands = []
-        for b in present:
-            s = sum_stats([f.result() for f in f_brand[b]])
-            brands.append({"brand": b, "visitors": int(s.get("visitors", 0)), "views": int(s.get("pageviews", 0))})
+        helps = {b: f.result() for b, f in f_help.items()}
+        for b in present + [b for b in BRANDS + ["help"] if b in helps and b not in present]:
+            res = {s: f.result() for s, f in f_brand.get(b, {}).items()}
+            row = {"brand": b, **counts([*res.values(), helps.get(b, {})])}
+            subs = []
+            if b == "smart-album" and b in present:
+                subs = [{"key": k, **counts([f.result()])} for k, f in f_serv.items() if k]
+                # «Übriges»: Verwaltung (Website «Apps») und Links ohne eigenen Dienst
+                rest = [res[s] for s in res if s != SITES["public"]] + ([f_serv[""].result()] if "" in f_serv else [])
+                subs.append({"key": "rest", **counts(rest)})
+            if b in helps and b != "help":
+                subs.append({"key": "help", **counts([helps[b]])})
+            subs = [x for x in subs if x["visitors"] or x["views"]]
+            subs.sort(key=lambda x: (x["key"] == "rest", -x["visitors"], -x["views"]))
+            if subs and (len(subs) > 1 or subs[0]["key"] != "rest"):
+                row["subs"] = subs
+            if row["visitors"] or row["views"] or b in present:
+                brands.append(row)
     finally:
         pool.shutdown(wait=False)
 
@@ -439,7 +527,7 @@ def period_data(period, verlauf="heute", brand=""):
         if p == "/link/" and brand in ("", "smart-album"):  # alter NPM-Tracker, Marke fehlt im Pfad
             links["smart-album"] = links.get("smart-album", 0) + n
             continue
-        m = re.match(r"^/link/([a-z-]+)/(kiosk)?$", p)
+        m = re.match(r"^/link/([a-z-]+)/(kiosk|album-overview)?$", p)
         if m and m.group(1) in BRANDS and (not brand or m.group(1) == brand):
             links[m.group(1)] = links.get(m.group(1), 0) + n
     fun = [{"brand": b, "steps": [int(s.get(k, 0)) for k in ["start"] + STEPS]} for b, s in funnel.items() if s.get("start")]
@@ -452,6 +540,7 @@ def period_data(period, verlauf="heute", brand=""):
         hours.append({"x": k, "views": int(views.get(k, 0)), "visitors": int(visitors.get(k, 0))})
 
     return {
+        "helpError": help_error,
         "period": period, "verlauf": verlauf if period == "heute" else "", "brand": brand,
         "from": ms(start), "to": ms(end), "sfrom": ms(sstart), "unit": unit,
         "kpis": kpis(cur, prev),
@@ -466,6 +555,11 @@ def period_data(period, verlauf="heute", brand=""):
             **{ev: {"total": int(events.get(ev, 0)), "by": top(values.get(ev, {}))} for ev in EVENTS},
         },
     }
+
+
+def counts(rows):
+    s = sum_stats(rows)
+    return {"visitors": int(s.get("visitors", 0)), "views": int(s.get("pageviews", 0))}
 
 
 def top(d, n=3):
@@ -532,6 +626,8 @@ def data(period, verlauf="heute", brand="", works=None):
             out["scope"].update(scope)
         else:
             out.update(full)
+        if out.pop("helpError", ""):
+            out["errors"].append("Hilfe-Website: " + full["helpError"] if full["helpError"] else "Hilfe-Website: keine Antwort")
     except Exception as e:  # noqa: BLE001
         out["errors"].append("Zahlen: " + safe(e))
     if out.get("events"):  # neues dict: das gespeicherte Ergebnis bleibt unverändert

@@ -6,8 +6,10 @@
  *   <script defer src="https://<umami-host>/hp.js" data-website-id="…" data-tag="marke"
  *           data-before-send="hpSend" data-exclude-search="true" data-domains="…"></script>
  *
- * data-path: der gemeldete Pfad (/app/<bereich>, /kiosk/, /kiosk/<schritt>, /link/, /link/hinweis, /link/kiosk, /link/zip, /link/upload, /galerie/, /galerie/foto).
+ * data-path: der gemeldete Pfad (/app/<bereich>, /kiosk/, /kiosk/<schritt>, /link/, /link/hinweis, /link/kiosk, /link/zip, /link/upload,
+ *   /link/personal-site, /link/album-overview, /galerie/, /galerie/foto).
  * Öffentliche Pfade gehen mit der Marke als zweiter Stufe an Umami (/link/puzzle/, /kiosk/collage/fotos), /app/… bleibt.
+ * /link/personal-site = persönliche Homepage (/p/<id>/#<schlüssel>), /link/album-overview = Albumübersicht (/s/<code>); ID, Code und #-Teil gehen nie mit.
  * /link/kiosk = Link, der am Kiosk entstanden ist. /link/zip = öffentlicher ZIP-Download. /link/upload = öffentlicher Upload-Bereich. Kiosk-Schritte einheitlich: fotos, gestalten, teilen.
  * Danach nur noch hp.page('/app/personen') bei einem Bereichswechsel und hp.track('Geteilt', {quelle: 'app', art: 'link'}).
  * Nie umami.track(…) oder data-umami-event direkt verwenden: hpSend ist das einzige Tor nach Umami.
@@ -22,7 +24,7 @@
     art: ['link', 'qr'],
     grund: ['ungueltig', 'abgelaufen', 'nicht-aktiv', 'noch-nicht', 'passwort', 'basis', 'gesperrt']
   };
-  var PATH = /^\/(app\/[a-z0-9-]{0,30}|kiosk\/[a-z0-9-]{0,30}|link\/(hinweis|kiosk|zip|upload)?|galerie\/(foto)?)$/;
+  var PATH = /^\/(app\/[a-z0-9-]{0,30}|kiosk\/[a-z0-9-]{0,30}|link\/(hinweis|kiosk|zip|upload|personal-site|album-overview)?|galerie\/(foto)?)$/;
   // Technische Ereignisse der Apps («POST /api/…»), nur in «Apps» und ohne Daten. IDs und Codes sind schon maskiert.
   var TECH = /^(GET|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9_\/.…-]{0,60}$/;
   var LONG_ID = /[0-9a-f-]{20,}|[A-Za-z0-9_-]{24,}/;

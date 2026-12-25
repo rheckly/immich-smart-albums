@@ -21,7 +21,7 @@ env = dict(os.environ, CONNECT_KEY="connkey", IMMICH_URL=f"http://127.0.0.1:{MOC
            FAMILY_FILE=os.path.join(data, "family.json"), FAMILY_ID="smart",
            FAMILY_STATE_DIR=os.path.join(data, "family-state"), TRUSTED_PROXIES="198.51.100.30",
            FAMILY_SECRET="familie.test.0123.4567.89", FAMILY_COOKIE_DOMAIN=".example.test", FAMILY_SSO="on", SMART_HUB_API_KEY="shares-test-key", VALID_CHECK_SEC="1",
-           STATS_BRANDS="mosaik,collage,reels,timelapse,puzzle", KIOSK_WATCH_SEC="0", KIOSK_DOWN_MIN="0", MONITOR_HISTORY_MIN="0", STORE_SYNC_MIN="0", STORE_PROTOCOL_MIN="0", EVENTS_ADMIN_URL="https://events.example.test", EVENTS_INTERNAL_URL=f"http://127.0.0.1:{EVP}/",
+           STATS_BRANDS="mosaik,collage,reels,timelapse,puzzle", KIOSK_WATCH_SEC="0", KIOSK_DOWN_MIN="0", MONITOR_HISTORY_MIN="0", STORE_SYNC_MIN="0", STORE_PROTOCOL_MIN="0", STORE_PEOPLE_MIN="0", STORE_ALBUMS_MIN="0", EVENTS_ADMIN_URL="https://events.example.test", EVENTS_INTERNAL_URL=f"http://127.0.0.1:{EVP}/",
            UMAMI_URL="https://umami.example.test/", UMAMI_WEBSITE_ID="id-adm", UMAMI_LINKS_ID="id-lnk", UMAMI_ID_GALLERY="id-gal", BOARD_KEY="board-test-key")  # Galerie bewusst alter Name: Übergang 1.0.68
 for _k in [k for k in env if k.startswith("SMTP_") or k == "MAIL_REPLY_TO"]:
     env.pop(_k)  # E-Mail im App-Lauf bewusst nicht eingerichtet (1.0.124)
@@ -39,7 +39,8 @@ for _ in range(120):  # warten, bis App und Mock antworten (statt fester 1,5 s: 
 COOKIE = ""  # Sitzung nach der Anmeldung (Verwaltung nur angemeldet)
 
 
-STORE_READS = {"/api/links": "collect", "/api/stats": "collect", "/api/protocol/all": "protocol"}  # lesen den Marken-Speicher
+STORE_READS = {"/api/links": "collect", "/api/stats": "collect", "/api/protocol/all": "protocol",
+               "/api/people": "people", "/api/people/counts": "people", "/api/users": "people", "/api/person-groups": "people"}  # lesen den Marken-Speicher
 
 
 def store_sync(job="collect"):
@@ -58,7 +59,10 @@ def call(m, path, body=None, base=f"http://127.0.0.1:{PORT}"):
     """Wie raw_call; Geteilte Links, Statistik und Protokoll lesen vorher einen frischen Stand (Sammellauf von Hand)."""
     if m == "GET" and base == f"http://127.0.0.1:{PORT}" and path.split("?")[0] in STORE_READS:
         store_sync(STORE_READS[path.split("?")[0]])
-    return raw_call(m, path, body, base)
+    r = raw_call(m, path, body, base)
+    if COOKIE and m != "GET" and base == f"http://127.0.0.1:{MOCK}" and path.startswith(("/api/albums", "/api/debug/albums")):
+        store_sync("albums")  # Album direkt in Immich geändert: die App sieht es erst nach dem Job (Alben-Speicher, 1.0.251)
+    return r
 
 
 def raw_call(m, path, body=None, base=f"http://127.0.0.1:{PORT}"):
@@ -274,7 +278,7 @@ try:
     check("UND + ohne: 150 Fotos", len(a["assets"]) == 150 and d["lastCount"] == 150, (len(a["assets"]), d.get("lastError")))
     check("Besitzer + Bob viewer", {u["user"]["id"]: u["role"] for u in a["albumUsers"]} == {"u-me": "owner", "u-bob": "viewer"})
     L = mock()["links"][0]
-    check("Smart-Album: Typ Person als Standard (1.0.99)", d.get("type") == "person", d)
+    check("Smart-Album: zwei Personen ohne Typ-Angabe = Personengruppe (1.0.255)", d.get("type") == "person_group", d)
     check("Link mit Passwort/Ablauf", L["password"] == "geheim" and L["expiresAt"].startswith("2026-12-31") and d["shareLink"]["hasPassword"])
 
     # ODER, Bob -> editor, Passwort entfernen, Ablauf entfernen
@@ -804,7 +808,7 @@ try:
     check("Oberfläche: Box «Protokoll» unter «Einstellungen» (Entscheid 112b), Panel Wann/Wer/Was, Filter, CSV",
           html_src.index('data-v="einstellungen"') < html_src.index('data-v="protokoll"')  # Entscheid 112b, seit 1.0.178 Zeilen in Administration
           and "protokoll:['protokoll','tLog','Protokoll']" in html_src and "[['when','Wann'],...(many?[['src','Quelle']]:[]),['who','Wer'],['what','Was']]" in html_src
-          and "Alle Personen" in html_src and "function logCsv(" in html_src and "text/csv" in html_src)  # CSV seit 1.0.172 aus der gezeigten Liste
+          and "Alle Kontakte und Benutzer" in html_src and "function logCsv(" in html_src and "text/csv" in html_src)  # CSV seit 1.0.172 aus der gezeigten Liste
     check("Oberfläche: Widerrufen nur mit Aktion revoke", "can('revoke')" in html_src and "/revoke`" in html_src)
     check("Oberfläche: Events nur noch als Link auf die eigene Verwaltung", 'id="ev"' not in html_src and "/api/events" not in html_src and "evRender" not in html_src
           and 'href="{{EVENTS_ADMIN_URL}}" target="_blank" rel="noopener"' in html_src)
@@ -914,7 +918,7 @@ try:
           and ">Meldungen aufs Handy (ntfy)</h2>" in html_src
           and 'class="cb"><input type="checkbox" id="gl' not in html_src and '<input type="checkbox" class="sw" role="switch" id="glNoidx">' in html_src
           and ".seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;" in html_src
-          and 'onclick="logCsv()" title="Als CSV exportieren">CSV</button>' in html_src and 'placeholder="Suchen: Wann, Wer, Was, Person"' in html_src)
+          and 'onclick="logCsv()" title="Als CSV exportieren">CSV</button>' in html_src and 'placeholder="Suchen: Wann, Wer, Was, Kontakt"' in html_src)
     check("Familie: Box «Was möchtest du heute erstellen?», Panel «Andere Dienste», #neu öffnet «Neues Smart-Album»",
           'id="famBox"' in ui and "Was möchtest du heute erstellen?" in ui and ">Neues Smart-Album</button>" in ui
           and 'id="familyBtn"' in ui and "'Andere Dienste'" in ui and "location.hash==='#neu'" in ui and "/api/family" in ui)
@@ -924,9 +928,9 @@ try:
         hp_js = _f.read()
     hp_in = hp_js.replace("</", "<\\/")  # inline ohne «</script>» aus dem Kommentar des Bausteins
     hp_sha = base64.b64encode(hashlib.sha256(hp_in.encode()).digest()).decode()
-    check("Umami (1.0.174): Verwaltung /app/ mit hp-umami.js, Übersicht /link/ mit Baustein inline (Hash in der CSP), keine Album-Ereignisse",
+    check("Umami (1.0.174): Verwaltung /app/ mit hp-umami.js, Übersicht /link/album-overview mit Baustein inline (Hash in der CSP), keine Album-Ereignisse",
           '<script src="/hp-umami.js" data-brand="smart-album" data-path="/app/"></script>' + um.format("id-adm") in ui and "{{UMAMI}}" not in ui
-          and f'<script data-brand="smart-album" data-path="/link/">{hp_in}</script>' + um.format("id-lnk") in body
+          and f'<script data-brand="smart-album" data-path="/link/album-overview">{hp_in}</script>' + um.format("id-lnk") in body
           and "saUmami" not in body and "script.js" not in body and "script.js" not in ui and "umami.track(" not in ui
           and f"'sha256-{hp_sha}'" in hd["Content-Security-Policy"]
           and "script-src https://umami.example.test 'sha256-" in hd["Content-Security-Policy"]
@@ -1015,7 +1019,7 @@ try:
     n0 = mock()["listCalls"]
     sh = call("GET", "/api/share")
     n1 = mock()["listCalls"]
-    check("Teilen: Alben (eigene, geteilte) und Links je einmal aus Immich", (n1["albums"] - n0["albums"], n1["links"] - n0["links"]) == (2, 1), (n0, n1))
+    check("Teilen: Links einmal aus Immich, Alben aus dem Speicher (1.0.251)", (n1["albums"] - n0["albums"], n1["links"] - n0["links"]) == (0, 1), (n0, n1))
     p1 = next(p for p in sh["people"] if p["code"] == "tok1aaaa")
     check("Teilen: Personen und Immich-Alben zur Auswahl", p1["label"] and any(a["id"] == fest for a in sh["albums"])
           and any(a["title"] == "Ferien 2020" and not a["id"] for a in p1["albums"])
@@ -1331,7 +1335,7 @@ try:
     rs2 = bulk_wait(call("POST", "/api/share/bulk", {"albums": [alb_pe, alb_mx], "action": "share", "code": "tok1aaaa"}))
     check("Für Person freigeben: zweiter Lauf überspringt alle, falsche Eingaben abgelehnt (1.0.144)",
           rs2["created"] == 0 and rs2["skipped"] == 2 and len(mock()["links"]) == nlinks + 2
-          and "Unbekannte Person" in call_err("POST", "/api/share/bulk", {"albums": [fest], "action": "share", "code": "nix"})
+          and "Unbekannter Kontakt" in call_err("POST", "/api/share/bulk", {"albums": [fest], "action": "share", "code": "nix"})
           and "days" in call_err("POST", "/api/share/bulk", {"albums": [fest], "action": "share", "code": "tok1aaaa", "days": "x"})
           and "Vergangenheit" in call_err("POST", "/api/share/bulk", {"albums": [fest], "action": "share", "code": "tok1aaaa", "expiresAt": "2001-01-01"}), rs2)
     for l in mine_pe:
@@ -1354,7 +1358,7 @@ try:
     check("Zuweisen: unbekannte Person abgelehnt", "Unbekannte" in call_err("POST", "/api/share/assign", {"id": ls[0]["id"], "code": "xxx"}))
     call("DELETE", "/api/share/" + ls[0]["id"])
     check("Nach Album: Link gelöscht", sa()["links"] == [])
-    check("Mehrere Links: ohne Auswahl abgelehnt", "Keine Person" in call_err("POST", "/api/share/links", {"albumId": fest, "codes": []}))
+    check("Mehrere Links: ohne Auswahl abgelehnt", "Kein Kontakt" in call_err("POST", "/api/share/links", {"albumId": fest, "codes": []}))
     check("Mehrere Links: Ablauf in der Vergangenheit abgelehnt", "Vergangenheit" in call_err(
         "POST", "/api/share/links", {"albumId": fest, "codes": ["tok1aaaa"], "expiresAt": "2001-01-01"}) and sa()["links"] == [])
     check("Mehrere Links: unbekannte Person, nichts angelegt", "Unbekannte" in call_err(
@@ -1610,7 +1614,7 @@ try:
           and 'id="saF"' in _src and 'id="saOnly"' not in _src and "const saOk=a=>saGroups().every(" in _src
           and "['smart:person','Smart-Alben · Person'" in _src and "['immich','Smart Albums'" not in _src
           and "function lkSrcOk(l,k)" in _src and "l.expired?`<span class=\"d-exp\"" in _src
-          and 'DEF_TYPES = ("person", "object", "place", "period", "folder", "combo")' in _py and '<th data-k="owner" class="hs own">Besitzer</th>' in _src
+          and 'DEF_TYPES = ("person", "person_group", "object", "place", "period", "folder", "combo")' in _py and '<th data-k="owner" class="hs own">Besitzer</th>' in _src
           and "const saGroups=()=>" in _src)
     check("Neues Smart-Album: Typwahl, Baustein-Editor, Ort aus /api/suggest, Formel als Klartext (1.0.102)",
           'id="fType"' in _src and 'id="feForm"' in _src and 'id="ruleEd"' in _src and "function ruleText(n,top=true)" in _src
@@ -1638,7 +1642,7 @@ try:
     check("Links kopieren mit Symbol statt «Kopieren» (1.0.84)",
           'const copyBtn=u=>`<button class="cpy"' in _src and "event.stopPropagation();copyText(" in _src
           and '">Kopieren</button>' not in _src)
-    check("Neuer Link: beide Panels mit Fertig unten (1.0.78)", "done:false" not in _src)
+    check("Neuer Link: beide Panels mit Fertig unten (1.0.78)", "done:false" not in _src.replace("CT1={p:null,done:false}", ""))
     check("Erneuter Klick auf > schliesst auch offene Detail-Panels (1.0.86)",
           "if(v!==VIEW||user)closeBlades();" in _src)
     check("Start nur mit dem Menü, ohne Hinweis und ohne offenen Bereich (1.0.85)",
@@ -1668,7 +1672,7 @@ try:
     js = call("GET", "/api/jobs")
     jk = {x["key"]: x for x in js["jobs"]}
     check("Jobs: Abgleich, Galerie, Vorschaubilder, Freischalten; ohne Trigger kein Album Creator",
-          list(jk) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "upclean", "collect", "protocol"] and jk["sync"]["every"] == 999 and jk["activate"]["kind"] == "fest"
+          list(jk) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "ownclean", "upclean", "collect", "protocol", "people", "albums"] and jk["sync"]["every"] == 999 and jk["activate"]["kind"] == "fest"
           and js["ntfy"] == {"url": "", "token": False, "fromEnv": False, "last": None}, js)
     check("Jobs: ungültiger Takt und fester Job abgelehnt",
           "Minuten" in call_err("POST", "/api/jobs/sync/every", {"minutes": -1}) and "Minuten" in call_err("POST", "/api/jobs/sync/every", {"minutes": "60"})
@@ -1707,7 +1711,7 @@ try:
           and ij["api"] == 1 and ij["brand"] == "smart" and ij["instance"] == "app" and re.fullmatch(r"\d+\.\d+\.\d+", ij["version"])
           and "ntfy" not in ij and "queue" not in ij and _dt < 0.2, (st, ij, _dt))
     check("Jobs-Hub: Job-Felder nach Vertrag, englische Codes, actions nach Art",
-          list(ik) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "upclean", "collect", "protocol"]
+          list(ik) == ["sync", "gallery", "previews", "activate", "smarttags", "history", "report", "zipclean", "ownclean", "upclean", "collect", "protocol", "people", "albums"]
           and all({"key", "name", "desc", "kind", "every", "status", "running", "started", "next", "last", "errors", "actions"} <= set(x)
                   <= {"key", "name", "desc", "kind", "every", "status", "running", "started", "next", "last", "errors", "actions",
                       "paused", "paused_since", "paused_by", "at", "max_secs", "min_every", "max_every"} for x in ik.values())
@@ -1866,9 +1870,9 @@ try:
           and "saToggle" not in _src and "Nach Album" not in _src)
     check("Personen: «Album teilen…» öffnet Panel «Album wählen» mit allen Alben, Schritte Person – Bild – Alben teilen (1.0.95)",
           "B.open('pshare','Album wählen: '+ps.map(p=>p.label).join(', ')" in _src and "function rcShRender()" in _src
-          and "grp('Smart-Album dieser Person')" in _src and "if(SHAFTER)await shAfterSave(sid||r.id,bk)" in _src
+          and "grp('Eigenes Smart-Album')" in _src and "if(SHAFTER)await shAfterSave(sid||r.id,bk)" in _src
           and "Smart-Album mit ihren Fotos" not in _src and "onclick=\"shGo(" not in _src.split("const rcActs=")[1][:200]
-          and '"aid": x.get("albumId", "")' in _py and 'for q in ("", "?shared=true"):' in _py)
+          and '"aid": x.get("albumId", "")' in _py and '_immich_api, "GET", "/albums"), ex.submit(_immich_api, "GET", "/albums?shared=true")' in _py)
     check("Andere Dienste: Name und Claim statt «Neues …», eigener Dienst «Du bist hier» rechts (Entscheid 41, 1.0.92)",
           "puzzle:'Photo puzzles from your Immich library'" in _src and "['puzzle','Puzzle']" in _src
           and "FAMILY_NEW" not in _src and "s.claim||FAMILY_CLAIM[s.id]" in _src and "timelapse:'Face timelapses from your Immich library'" in _src
@@ -2851,7 +2855,7 @@ try:
           and "Quelle" in call_err("DELETE", "/api/links/fremd:abc"))
     ra = call("POST", f"/api/links/{sl_ind['id']}/assign", {"code": sl_code})
     check("Zuweisen: Foto-Link bekommt <Code>-<Titel>", ra["url"] == f"https://links.example.test/s/{sl_code}-img-a11" and LL()[sl_ind["id"]]["person"] == "Links Lea", ra)
-    check("Zuweisen: zweites Mal abgelehnt", "Person" in call_err("POST", f"/api/links/{sl_ind['id']}/assign", {"code": sl_code}))
+    check("Zuweisen: zweites Mal abgelehnt", "gehört schon einem Kontakt" in call_err("POST", f"/api/links/{sl_ind['id']}/assign", {"code": sl_code}))
     cr = call("POST", "/api/links", {"albumId": sl_alb, "codes": [sl_code], "withoutPerson": True, "expiresAt": utc_day(20)})
     check("Erstellen: Album mit Person und ohne", cr["created"] == 2 and cr["links"][0]["url"].endswith(f"/s/{sl_code}-links-test")
           and "/share/" in cr["links"][1]["url"], cr)
@@ -2859,7 +2863,7 @@ try:
     nl = next(l for l in mock()["links"] if l.get("slug") == f"{sl_code}-img-a12")
     check("Erstellen: Foto-Link (INDIVIDUAL) mit Person", cf["created"] == 1 and nl["assetIds"] == ["a12"] and nl["allowDownload"] is True
           and nl["allowUpload"] is False, nl)
-    check("Erstellen: ohne Person, falsche ID, Datum vorbei abgelehnt", "Keine Person" in call_err("POST", "/api/links", {"assetIds": ["a12"], "codes": []})
+    check("Erstellen: ohne Person, falsche ID, Datum vorbei abgelehnt", "Kein Kontakt" in call_err("POST", "/api/links", {"assetIds": ["a12"], "codes": []})
           and "ungültige ID" in call_err("POST", "/api/links", {"assetIds": ["a/1"], "codes": [sl_code]})
           and "Vergangenheit" in call_err("POST", "/api/links", {"assetIds": ["a12"], "codes": [sl_code], "expiresAt": "2001-01-01"}))
     uid_asset = "0b9f0e0e-1111-4222-8333-444455556666"
@@ -3203,7 +3207,7 @@ try:
         csv_b, csv_h = r.read(), r.headers
     csv_l = csv_b.decode("utf-8-sig").strip().splitlines()
     check("Protokoll: CSV mit BOM und Kopf, gefiltert nach Person, als Download",
-          csv_b.startswith(b"\xef\xbb\xbf") and csv_l[0] == "Wann;Wer;Was;Person" and len(csv_l) >= 2
+          csv_b.startswith(b"\xef\xbb\xbf") and csv_l[0] == "Wann;Wer;Was;Kontakt" and len(csv_l) >= 2
           and all("Petra" in l for l in csv_l[1:]) and "attachment" in (csv_h.get("Content-Disposition") or ""), csv_l[:3])
     check("Protokoll: Datei im Datenordner", os.path.isfile(os.path.join(data, "protocol.jsonl")))
     rq = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/protocol.csv?q=WIDERRUF+mosaik", headers={"Cookie": f"sa_session={COOKIE}"})

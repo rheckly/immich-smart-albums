@@ -67,11 +67,13 @@ class Immich:
 class Share(unittest.TestCase):
     def setUp(self):
         self.im = Immich()
+        app.STORE.drop("albums")
+        app._album_mark.update(n=0, dirty=set(), hist={}, gone={}, wait=0)
         app._links_cache.update(at=0, links=[], objects=[])
         app._links_new.clear()
         app.save_valid({})
         known = {c: {"albums": [], "slugs": {}} for c in ("code1", "code2")}
-        for p in (mock.patch.object(app, "api", self.im), mock.patch.object(app, "known_codes", lambda: known),
+        for p in (mock.patch.object(app, "api", self.im), mock.patch.object(app, "_immich_api", self.im), mock.patch.object(app, "known_codes", lambda: known),
                   mock.patch.object(app, "person_rec", lambda c: {}), mock.patch.object(app, "kick_previews", lambda: None),
                   mock.patch.object(app, "act", lambda *a: None)):
             p.start()
@@ -154,6 +156,72 @@ class Share(unittest.TestCase):
             if t is not threading.current_thread() and t.name.endswith("(run)"):
                 t.join(10)
         self.assertEqual((job["total"], app._sh_job["created"], app._sh_job["errors"]), (2, 2, []))
+
+
+class Recipients(unittest.TestCase):
+    """Empfänger als Kontakt oder Gruppe (refs, 1.0.246) statt Code."""
+    def setUp(self):
+        self.im = Immich()
+        app.STORE.drop("albums")
+        app._album_mark.update(n=0, dirty=set(), hist={}, gone={}, wait=0)
+        app._links_cache.update(at=0, links=[], objects=[])
+        app._links_new.clear()
+        for p in (mock.patch.object(app, "api", self.im), mock.patch.object(app, "_immich_api", self.im), mock.patch.object(app, "kick_previews", lambda: None),
+                  mock.patch.object(app, "fetch_people", lambda *a: []), mock.patch.object(app, "act", lambda *a: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.a = app.CONTACT_BOOK.add_contact({"first": "Anna", "last": "Test", "email": "anna@example.com"})["id"]
+        self.addCleanup(app.CONTACT_BOOK.delete_contact, self.a)
+
+    def codes(self, ref):
+        return app.contact_codes(ref)
+
+    def test_first_share_makes_code(self):
+        g = app.CONTACT_SMART.add_group({"name": "Chor", "members": [self.a]})["id"]
+        self.assertEqual(self.codes(self.a), [])
+        r = app.create_links({"albumId": A1, "refs": [g, self.a]})
+        self.assertEqual([x["ref"] for x in r["links"]], [g, self.a])
+        self.assertEqual([x["code"] for x in r["links"]], [self.codes(g)[0], self.codes(self.a)[0]])
+        self.assertEqual([x["slug"] for x in self.im.links], [self.codes(g)[0] + "-ferien", self.codes(self.a)[0] + "-ferien"])
+        r = app.create_links({"albumId": A1, "refs": [self.a]})
+        self.assertEqual((r["created"], r["existing"]), (0, 1))
+
+    def test_second_code_counts(self):  # Link auf dem zweiten Code eines Kontakts: kein doppelter
+        app.recipient_code(self.a)
+        old = app.new_person(first="Anna", last="Alt")["code"]
+        app.CONTACT_SMART.assign(old, self.a, False)
+        self.im.add(old + "-ferien")
+        r = app.create_links({"albumId": A1, "refs": [self.a]})
+        self.assertEqual((r["created"], len(self.im.links)), (0, 1))
+
+    def test_blocked_and_unknown(self):
+        app.CONTACT_BOOK.disable(self.a, True)
+        for b in ({"refs": [self.a]}, {"refs": ["gibtsnicht"]}, {"refs": "x"}, {}, {"codes": ["gibtsnicht"]}):
+            for what in ({"albumId": A1}, {"assetIds": ["f1"]}):
+                with self.assertRaises(ValueError):
+                    app.create_links({**what, **b})
+        with self.assertRaisesRegex(ValueError, "gesperrt"):
+            app.share_bulk([A1], "share", {"ref": self.a})
+        self.assertEqual((self.im.links, self.codes(self.a)), ([], []))
+
+    def test_no_code_without_album(self):  # Einstellungen falsch: keine leere Übersicht
+        with self.assertRaises(ValueError):
+            app.create_links({"albumId": A1, "refs": [self.a], "expiresAt": "2020-01-01"})
+        self.assertEqual(self.codes(self.a), [])
+
+    def test_incomplete_files_and_assign(self):
+        i = app.CONTACT_SMART.add_incomplete({"first": "Kim", "last": "", "email": ""})[0]["id"]
+        r = app.create_links({"assetIds": ["f1"], "refs": [i]})
+        self.assertEqual(r["links"][0]["ref"], i)
+        x = self.im.add("")
+        with mock.patch.object(app, "find_link", lambda i: x), mock.patch.object(app, "link_managed", lambda x: ""):
+            with self.assertRaises(ValueError):
+                app.assign_any(x["id"], None)
+            self.im.calls.clear()
+            old = self.im.__call__
+            with mock.patch.object(app, "api", lambda m, p, b=None, **k: x.update(b) if m == "PATCH" else old(m, p, b, **k)):
+                app.assign_any(x["id"], None, self.a)
+        self.assertEqual(x["slug"], self.codes(self.a)[0] + "-ferien")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, u
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 APP = os.path.join(ROOT, "app")
-HP_UMAMI_SHA256 = "28d0709e3d2737052cfad1cdc4089798d121af2bef1f3dc46c3d9feeebffec01"  # 1.0.233: Pfad /link/upload, Duplicates und Fold-Image
+HP_UMAMI_SHA256 = "f5a45533afb79163d225576b1e45534c2ec5c2e24e6adb56b0151f3064b01f3c"  # hp-umami 1.5.0: Pfade /link/personal-site und /link/album-overview
 EVENTS = {"Erstellt", "Geteilt", "Gespeichert", "Like", "Hinweis"}
 UMAMI = "https://umami.example.test"
 
@@ -150,6 +150,8 @@ class EndToEnd(unittest.TestCase):
                 urllib.request.urlopen(cls.base + "/healthz", timeout=2).close()
                 urllib.request.urlopen(cls.mock + "/api/debug", timeout=2).close()
                 break
+            except urllib.error.HTTPError:  # antwortet, also bereit (der Ersatz für Immich kennt /api/debug nicht)
+                break
             except Exception:
                 time.sleep(0.25)
         # Anmeldung einrichten (wie test_app.py)
@@ -259,10 +261,10 @@ class EndToEnd(unittest.TestCase):
         page.evaluate("view(null, 1)")
         self.view("/app/", after=n)  # kein Bereich offen
 
-        # Übersicht: /link/, Like
+        # Übersicht: eigener Pfad, Like
         ov = self.context.new_page()
         ov.goto(self.link_base + "/s/tok1aaaa")
-        self.view("/link/smart-album/", self.link_base)
+        self.view("/link/smart-album/album-overview", self.link_base)
         ov.wait_for_selector("#lk")
         ov.click("#lk")
         self.event("Like")
@@ -300,7 +302,7 @@ class EndToEnd(unittest.TestCase):
                 self.assertIn(p["name"], EVENTS, dump)
             if p["url"].startswith(self.link_base):
                 self.assertEqual(p["website"], "links-id", dump)
-                self.assertIn(p["url"][len(self.link_base):], ("/link/smart-album/", "/link/smart-album/hinweis"), dump)
+                self.assertIn(p["url"][len(self.link_base):], ("/link/smart-album/album-overview", "/link/smart-album/hinweis"), dump)
                 self.assertEqual(p["referrer"], "", dump)
             elif p["url"].startswith(self.gal_base):
                 self.assertEqual(p["website"], "gal-id", dump)
@@ -312,6 +314,75 @@ class EndToEnd(unittest.TestCase):
                 self.assertRegex(p["url"][len(self.base):], r"^/app/[a-z0-9-]*$", dump)
         views = [p["url"] for p in payloads if "name" not in p]
         self.assertFalse([a for a, b in zip(views, views[1:]) if a == b], views)
+
+    def test_overview_logo(self):
+        """Das Immich-Logo der Übersicht steckt in der Seite: im Kopf und im Tab, auch wenn Immich die Datei nicht (mehr) hat."""
+        errors, p = [], self.context.new_page()
+        p.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
+        p.goto(self.link_base + "/s/tok1aaaa")
+        p.wait_for_load_state("load")
+        got = p.evaluate("""async()=>{const i=document.querySelector('header img'),l=document.querySelector('link[rel=icon]');
+            const t=new Image();t.src=l.href;await t.decode();return [i.src.slice(0,19),i.naturalWidth>0,i.offsetWidth,l.href===i.src,t.naturalWidth>0]}""")
+        self.assertEqual(got, ["data:image/svg+xml;", True, 34, True, True])
+        self.assertEqual(errors, [])
+
+    def homepage(self):
+        """Erfundener Kontakt mit Homepage: (Kontakt-ID, Adresse mit Schlüssel)."""
+        api = type(self).api
+        cid = api("POST", "/api/contacts", {"first": "Geheima", "last": "Muster", "email": "geheima@example.com"})["id"]
+        return cid, api("GET", f"/api/contact-smart/{cid}/page")["url"]
+
+    def test_homepage(self):
+        cid, url = self.homepage()
+        lid, key = re.search(r"/p/([^/]+)/#(.+)$", url).groups()
+        errors = []
+
+        def watch(p):
+            p.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
+            p.on("pageerror", lambda e: errors.append(str(e)))
+        # Falscher Schlüssel und Seite ohne Schlüssel: nichts zählt als Homepage
+        for bad in (url.split("#")[0], url.split("#")[0] + "#" + "x" * len(key)):
+            p = self.context.new_page()
+            watch(p)
+            p.goto(bad)
+            p.wait_for_load_state("networkidle")
+            self.pump(0.5)
+            p.close()
+        self.assertEqual([s for s in self.sent if "personal-site" in json.dumps(s)], [])
+        self.sent.clear()
+        p = self.context.new_page()
+        watch(p)
+        p.goto(url)
+        self.view("/link/smart-album/personal-site", self.link_base)
+        p.evaluate("location.hash = '#data'")
+        self.pump(1)
+        self.assertEqual(len(self.sent), 1, self.sent)
+        got = self.sent[0]["payload"]
+        self.assertEqual((got["website"], got["tag"], got["title"], got["referrer"]), ("links-id", "smart-album", "", ""))
+        for secret in (cid, lid, key, "Geheima", "Muster", "example.com", "#", "/p/"):
+            self.assertNotIn(secret, json.dumps(got, ensure_ascii=False))
+        # Neu laden ist ein neues Öffnen
+        p.goto("about:blank")
+        p.goto(url)
+        self.pump(1.5)
+        self.assertEqual(len(self.sent), 2, self.sent)
+        self.assertEqual(errors, [])
+
+    def test_homepage_without_umami(self):
+        """Umami nicht erreichbar: die Homepage erscheint trotzdem."""
+        self.context.unroute(UMAMI + "/**")
+        self.context.route(UMAMI + "/**", lambda r: r.abort())
+        _, url = self.homepage()
+        p = self.context.new_page()
+        p.goto(url)
+        # nicht wait_for_function: Das braucht eval, und die CSP der Seite verbietet es
+        ready = "!!(window.HpPersonalPage && HpPersonalPage.ui.view && document.getElementById('pg').innerText.length > 20)"
+        for _ in range(40):
+            if p.evaluate(ready):
+                break
+            self.pump(0.25)
+        self.assertTrue(p.evaluate(ready))
+        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":
